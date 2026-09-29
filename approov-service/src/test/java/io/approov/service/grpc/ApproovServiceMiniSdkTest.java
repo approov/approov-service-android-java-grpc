@@ -16,6 +16,8 @@ import org.robolectric.annotation.Config;
 import java.util.UUID;
 import java.util.Base64;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.Assert.*;
 
@@ -170,6 +172,77 @@ public class ApproovServiceMiniSdkTest {
 
         JSONObject payload = decodeJWTBody(token);
         assertEquals("daIvmEWBA2gvZny7a/RC/w==", payload.getString("did"));
+    }
+
+    @Test
+    public void testSubstitutionReplacesExistingHeaderValues() throws Exception {
+        String scenario = scenarioJson(uniqueCaseName("substitution-replace"),
+            "\"protectedDomains\": [\"" + targetHost + "\"]," +
+            "\"initialSecureStrings\": {" +
+            "  \"header-key\": \"header-secret\"" +
+            "}"
+        );
+        AttesterProxyController.reset();
+        AttesterProxyController.loadScenarioJson(scenario);
+        ApproovService.resetForTesting();
+        ApproovService.initialize(context, validInitialConfig);
+
+        ApproovService.addSubstitutionHeader("api-key", null);
+
+        Metadata.Key<String> apiKey = Metadata.Key.of("api-key", Metadata.ASCII_STRING_MARSHALLER);
+        Metadata headers = new Metadata();
+        headers.put(apiKey, "existing-placeholder");
+        headers.put(apiKey, "header-key");
+
+        ApproovService.addApproov(targetHost, "/pkg.Service/Method", headers);
+
+        Iterable<String> allValues = headers.getAll(apiKey);
+        assertNotNull(allValues);
+        List<String> values = new ArrayList<>();
+        for (String value : allValues) {
+            values.add(value);
+        }
+        assertEquals(1, values.size());
+        assertEquals("header-secret", values.get(0));
+    }
+
+    @Test
+    public void testSubstitutionSurvivesProcessedRequestMutatorReinsertion() throws Exception {
+        String scenario = scenarioJson(uniqueCaseName("substitution-mutator-reinsert"),
+            "\"protectedDomains\": [\"" + targetHost + "\"]," +
+            "\"initialSecureStrings\": {" +
+            "  \"header-key\": \"header-secret\"" +
+            "}"
+        );
+        AttesterProxyController.reset();
+        AttesterProxyController.loadScenarioJson(scenario);
+        ApproovService.resetForTesting();
+        ApproovService.initialize(context, validInitialConfig);
+
+        ApproovService.addSubstitutionHeader("api-key", null);
+        ApproovService.setServiceMutator(new ApproovServiceMutator() {
+            @Override
+            public ApproovRequest handleInterceptorProcessedRequest(ApproovRequest request, ApproovRequestMutations changes) {
+                Metadata.Key<String> apiKey = Metadata.Key.of("api-key", Metadata.ASCII_STRING_MARSHALLER);
+                request.getHeaders().put(apiKey, "header-key");
+                return request;
+            }
+        });
+
+        Metadata.Key<String> apiKey = Metadata.Key.of("api-key", Metadata.ASCII_STRING_MARSHALLER);
+        Metadata headers = new Metadata();
+        headers.put(apiKey, "header-key");
+
+        ApproovService.addApproov(targetHost, "/pkg.Service/Method", headers);
+
+        Iterable<String> allValues = headers.getAll(apiKey);
+        assertNotNull(allValues);
+        List<String> values = new ArrayList<>();
+        for (String value : allValues) {
+            values.add(value);
+        }
+        assertEquals(1, values.size());
+        assertEquals("header-secret", values.get(0));
     }
 
     @Test

@@ -1,6 +1,6 @@
 //
 // MIT License
-// 
+//
 // Copyright (c) 2016-present, Critical Blue Ltd.
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
@@ -10,7 +10,7 @@
 //
 // The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
 // Software.
-// 
+//
 // THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
 // WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 // COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
@@ -842,10 +842,12 @@ public class ApproovService {
         // deal with any header substitutions, which may require further fetches but these should be
         // using cached results
         List<String> substitutedHeaders = new ArrayList<>();
+        Map<Metadata.Key<String>, String> finalSubstitutedHeaderValues = new HashMap<>();
         for (Map.Entry<String, String> entry : getSubstitutionHeaders().entrySet()) {
             String header = entry.getKey();
             String prefix = entry.getValue();
-            String value = headers.get(Metadata.Key.of(header, Metadata.ASCII_STRING_MARSHALLER));
+            Metadata.Key<String> key = Metadata.Key.of(header, Metadata.ASCII_STRING_MARSHALLER);
+            String value = headers.get(key);
             if ((value != null) && value.startsWith(prefix) && (value.length() > prefix.length())) {
                 approovResults = Approov.fetchSecureStringAndWait(value.substring(prefix.length()), null);
                 Log.d(TAG, "Substituting header: " + header + ", " + approovResults.getStatus().toString());
@@ -854,8 +856,10 @@ public class ApproovService {
                     // §2 Missing Artifacts Fallback: if substitution yields an empty value the
                     // original placeholder should remain in place.
                     if (secureString != null && !secureString.isEmpty()) {
-                        headers.put(Metadata.Key.of(header, Metadata.ASCII_STRING_MARSHALLER),
-                                prefix + secureString);
+                        String substitutedValue = prefix + secureString;
+                        headers.removeAll(key);
+                        headers.put(key, substitutedValue);
+                        finalSubstitutedHeaderValues.put(key, substitutedValue);
                         substitutedHeaders.add(header);
                     }
                 }
@@ -868,6 +872,13 @@ public class ApproovService {
         // call the processed-request hook for any final modifications (e.g. message signing). gRPC
         // mutates the metadata in place, so the returned request carries the same Metadata instance.
         mutator.handleInterceptorProcessedRequest(request, changes);
+
+        // Reassert substituted headers as single-valued after all mutation hooks.
+        for (Map.Entry<Metadata.Key<String>, String> entry : finalSubstitutedHeaderValues.entrySet()) {
+            Metadata.Key<String> key = entry.getKey();
+            headers.removeAll(key);
+            headers.put(key, entry.getValue());
+        }
     }
 
     /**
@@ -972,5 +983,3 @@ public class ApproovService {
     }
 
 }
-
-
