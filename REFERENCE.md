@@ -21,7 +21,7 @@ Some calls are never failed by a token fetch:
 * A call to an API you added with `-noApproovToken` (status `UNPROTECTED_URL`) receives its secure strings, but no Approov header.
 * A call to a host you have not added to Approov (status `UNKNOWN_URL`) is sent unchanged.
 
-When the package fails a call, the interceptor cancels the call, with the `ApproovException` as the cause. These exceptions can fail a call:
+When the package fails a call, the interceptor does not send it and closes it with status `CANCELLED`, with the `ApproovException` as the cause. These exceptions can fail a call:
 
 * a token fetch failure, under the decisions of the installed mutator
 * an unsupported signing algorithm in the message signing configuration

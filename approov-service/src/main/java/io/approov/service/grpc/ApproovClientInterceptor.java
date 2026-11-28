@@ -28,6 +28,7 @@ import io.grpc.ClientInterceptor;
 import io.grpc.ForwardingClientCall.SimpleForwardingClientCall;
 import io.grpc.Metadata;
 import io.grpc.MethodDescriptor;
+import io.grpc.Status;
 
 public class ApproovClientInterceptor implements ClientInterceptor {
 
@@ -84,12 +85,17 @@ public class ApproovClientInterceptor implements ClientInterceptor {
     /**
      * Call to a remote method where an Approov token is added to the metadata (i.e. headers) for channels to hosts that
      * are configured to be Approov protected.
-     * Note that an invocation of start may cause an Approov token to be fetched over the network.
+     * Note that an invocation of start may cause an Approov token to be fetched over the network. If the Approov
+     * processing fails, the call is not started on the channel, so no metadata is sent. The app gets the call closed
+     * with status CANCELLED and the ApproovException as its cause, and any later use of the call does nothing.
      */
     private final class ApproovClientCall<ReqT, RespT> extends SimpleForwardingClientCall<ReqT, RespT> {
 
         /** RPC path ("/package.Service/Method") threaded through for signing and exclusion matching */
         private final String path;
+
+        /** true if the Approov processing failed, so the call is closed and never started on the channel */
+        private volatile boolean failed;
 
         // Non private to avoid synthetic class
         ApproovClientCall(ClientCall<ReqT, RespT> call, String path) {
@@ -101,10 +107,48 @@ public class ApproovClientInterceptor implements ClientInterceptor {
         public void start(Listener<RespT> responseListener, Metadata headers) {
             try {
                 ApproovService.addApproov(host, port, path, headers);
-                super.start(responseListener, headers);
             } catch (Exception e) {
-                super.cancel(null, e);
+                // the call is closed for the app with the cause, and never reaches the channel
+                failed = true;
+                responseListener.onClose(Status.CANCELLED.withDescription(e.getMessage()).withCause(e), new Metadata());
+                return;
             }
+            super.start(responseListener, headers);
+        }
+
+        @Override
+        public void request(int numMessages) {
+            if (!failed)
+                super.request(numMessages);
+        }
+
+        @Override
+        public void cancel(String message, Throwable cause) {
+            if (!failed)
+                super.cancel(message, cause);
+        }
+
+        @Override
+        public void halfClose() {
+            if (!failed)
+                super.halfClose();
+        }
+
+        @Override
+        public void sendMessage(ReqT message) {
+            if (!failed)
+                super.sendMessage(message);
+        }
+
+        @Override
+        public boolean isReady() {
+            return !failed && super.isReady();
+        }
+
+        @Override
+        public void setMessageCompression(boolean enabled) {
+            if (!failed)
+                super.setMessageCompression(enabled);
         }
     }
 

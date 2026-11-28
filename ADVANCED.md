@@ -70,7 +70,7 @@ In the table below, "an Approov protected host" means one of the API domains you
 
 "The status" in this table means the status name in the token header, after any prefix, when you turn on [setUseApproovStatusIfNoToken](REFERENCE.md#setuseapproovstatusifnotoken). A call that goes ahead after a failed token fetch is signed too, if you installed [message signing](#message-signing).
 
-When the package fails a call, the interceptor cancels the call, with the `ApproovException` as the cause.
+When the package fails a call, the interceptor does not send it and closes it with status `CANCELLED`, with the `ApproovException` as the cause.
 
 These are the token fetch decisions only. Under either mutator, these still fail the call:
 

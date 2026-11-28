@@ -50,6 +50,8 @@ Entries marked **Breaking** need a source change. See [Upgrading from 3.5.x](REA
 - A `null` prefix in `setTokenHeader` or `setApproovHeader` is no prefix. It no longer adds the text `null` before the token.
 - Each call's token is bound to the value of its own binding header.
 - A secure string header has one value after substitution.
+- A call that the package fails is closed with status `CANCELLED` and the `ApproovException` as its cause, and is not sent. In 3.5.3 the call did not complete.
+- A `RuntimeException` from a service mutator hook fails the call with an `ApproovException` that has the original as its cause.
 
 ## [3.5.4] - 2026-11-30
 
