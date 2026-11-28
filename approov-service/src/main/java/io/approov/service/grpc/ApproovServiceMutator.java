@@ -259,7 +259,8 @@ public interface ApproovServiceMutator {
             case NO_APPROOV_SERVICE:
             case UNKNOWN_URL:
             case UNPROTECTED_URL:
-                // forward the request unmodified for URLs that are not protected by Approov
+                // forward the request without a token for URLs that are not protected by Approov; an
+                // unprotected URL (an API added with -noApproovToken) still gets header substitutions
                 return false;
             default:
                 throw new ApproovException("Approov token fetch for " + url + ": " + status);

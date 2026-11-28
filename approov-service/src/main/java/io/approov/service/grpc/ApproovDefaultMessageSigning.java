@@ -46,7 +46,7 @@ import io.grpc.Metadata;
  * ({@code @method}, {@code @target-uri}, ...), the Approov token / trace-ID headers, and any
  * configured optional headers.
  *
- * Message signing is <b>fail-open</b> (TESTING_REQUIREMENTS.md §5): the only failures that fail
+ * Message signing is <b>fail-open</b>: the only failures that fail
  * <b>closed</b> (propagate and abort the request) are an unsupported signing algorithm and a body
  * digest configured as required (which is not applicable to gRPC as there is no accessible body).
  * All other signing failures - the SDK being unable to provide a signature, a base64 decode failure

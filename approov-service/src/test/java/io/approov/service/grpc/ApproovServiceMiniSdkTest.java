@@ -70,23 +70,21 @@ public class ApproovServiceMiniSdkTest {
     }
 
     // ==================================================================================
-    // SECTION 1: Initialization
+    // Initialization
     // ==================================================================================
 
     @Test
-    public void testInitializeIgnoresSameConfigAndRejectsDifferentConfig() {
-        // §1 Same Config Re-initialization: forwarded to the SDK which returns false (already
-        // initialized); the service layer treats this as success and remains fully initialized.
+    public void testInitializeAcceptsSameConfigAndIgnoresDifferentConfig() {
+        // the same config is forwarded to the SDK, which returns false (already initialized); the
+        // service layer treats this as success and stays initialized
         ApproovService.initialize(context, validInitialConfig);
         assertTrue(ApproovService.isInitialized());
         assertTrue(ApproovService.isApproovEnabled());
 
-        // §1 Different Non-empty Config Re-initialization: forwarded to the SDK which throws an
-        // IllegalStateException. The native rejection is surfaced and the service-layer state is
-        // left completely unchanged (still protected with the original config).
+        // a different config is forwarded to the SDK, which throws IllegalStateException; as in 3.5.3
+        // the service layer logs the error, does not throw, and keeps the original config
         String differentConfig = "#cb-other#mAxOF0ekJUOC36J5XWmVmVipOcUoEdMjhPSp2FVtyTo=";
-        assertThrows(IllegalStateException.class, () ->
-            ApproovService.initialize(context, differentConfig));
+        ApproovService.initialize(context, differentConfig);
         assertTrue(ApproovService.isInitialized());
         assertTrue(ApproovService.isApproovEnabled());
     }
@@ -131,7 +129,7 @@ public class ApproovServiceMiniSdkTest {
     }
 
     // ==================================================================================
-    // SECTION 2: Request Processing & Token Behaviors
+    // Request processing and tokens
     // ==================================================================================
 
     @Test
@@ -260,7 +258,7 @@ public class ApproovServiceMiniSdkTest {
     }
 
     // ==================================================================================
-    // SECTION 6: Secure Strings
+    // Secure strings
     // ==================================================================================
 
     @Test
@@ -270,10 +268,10 @@ public class ApproovServiceMiniSdkTest {
     }
 
     // ==================================================================================
-    // SECTION 2/3: Exclusion, Trace ID, Token Fallback, Custom Mutator
+    // Exclusion, trace ID, token fallback, custom mutator
     // ==================================================================================
 
-    private void reinitWithProtectedHost() {
+    private void initializeWithProtectedHost() {
         AttesterProxyController.reset();
         AttesterProxyController.loadScenarioJson(scenarioJson(uniqueCaseName("target-host"),
             "\"protectedDomains\": [\"" + targetHost + "\"]"));
@@ -283,7 +281,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void testExcludedUrlIsNotMutated() throws Exception {
-        reinitWithProtectedHost();
+        initializeWithProtectedHost();
         // exclude the reconstructed "https://<host><path>" URL
         ApproovService.addExclusionURLRegex("https://" + targetHost + "/excluded\\..*");
 
@@ -299,7 +297,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void testRemoveExclusionUrlRegexRevertsToProcessing() throws Exception {
-        reinitWithProtectedHost();
+        initializeWithProtectedHost();
         String regex = "https://" + targetHost + "/excluded\\..*";
         ApproovService.addExclusionURLRegex(regex);
         ApproovService.removeExclusionURLRegex(regex);
@@ -311,13 +309,13 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void testTraceIDHeaderEmittedByDefaultAndCustomizable() throws Exception {
-        reinitWithProtectedHost();
+        initializeWithProtectedHost();
         Metadata headers = new Metadata();
         ApproovService.addApproov(targetHost, "/pkg.Service/Method", headers);
         assertNotNull(headers.get(Metadata.Key.of("Approov-TraceID", Metadata.ASCII_STRING_MARSHALLER)));
 
         // a custom trace ID header name is respected
-        reinitWithProtectedHost();
+        initializeWithProtectedHost();
         ApproovService.setApproovTraceIDHeader("X-Trace");
         Metadata custom = new Metadata();
         ApproovService.addApproov(targetHost, "/pkg.Service/Method", custom);
@@ -327,18 +325,18 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void testInitializeResetsCustomMutatorToDefault() throws Exception {
-        reinitWithProtectedHost();
+        initializeWithProtectedHost();
         ApproovService.setServiceMutator(new ApproovDefaultMessageSigning());
         assertFalse(ApproovService.getServiceMutator() == ApproovServiceMutator.DEFAULT);
 
-        // a successful re-initialization must reset the mutator to the default (§1 Service Mutator Reset)
+        // a successful initialization resets the mutator to the default
         ApproovService.initialize(context, validInitialConfig);
         assertTrue(ApproovService.getServiceMutator() == ApproovServiceMutator.DEFAULT);
     }
 
     @Test
     public void testCustomMutatorCanBlockTokenAddition() throws Exception {
-        reinitWithProtectedHost();
+        initializeWithProtectedHost();
         // a custom mutator that refuses to add the token (returns false from the fetch-result hook)
         ApproovService.setServiceMutator(new ApproovServiceMutator() {
             @Override
@@ -351,13 +349,58 @@ public class ApproovServiceMiniSdkTest {
         assertNull(headers.get(Metadata.Key.of("Approov-Token", Metadata.ASCII_STRING_MARSHALLER)));
     }
 
+    @Test
+    public void testEmptyTraceIDIsNotSentAndRequestIsSigned() throws Exception {
+        initializeWithProtectedHost();
+        ApproovDefaultMessageSigning.SignatureParametersFactory factory =
+            ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
+                .setUseInstallMessageSigning();
+        ApproovService.setServiceMutator(new ApproovDefaultMessageSigning().setDefaultFactory(factory));
+        AttesterProxyController.setNextAttestationDirectiveJson(
+            "{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"SUCCESS\",\"traceID\":\"\"}}");
+
+        Metadata headers = new Metadata();
+        ApproovService.addApproov(targetHost, "/pkg.Service/Method", headers);
+
+        // an empty trace ID gives no trace ID header, so the signature can still cover every header
+        assertNotNull(headers.get(Metadata.Key.of("Approov-Token", Metadata.ASCII_STRING_MARSHALLER)));
+        assertNull(headers.get(Metadata.Key.of("Approov-TraceID", Metadata.ASCII_STRING_MARSHALLER)));
+        assertNotNull(headers.get(Metadata.Key.of("Signature", Metadata.ASCII_STRING_MARSHALLER)));
+        assertNotNull(headers.get(Metadata.Key.of("Signature-Input", Metadata.ASCII_STRING_MARSHALLER)));
+    }
+
+    @Test
+    public void testUnprotectedURLSubstitutesHeadersWithoutToken() throws Exception {
+        AttesterProxyController.reset();
+        AttesterProxyController.loadScenarioJson(scenarioJson(uniqueCaseName("unprotected-substitution"),
+            "\"protectedDomains\": [\"" + targetHost + "\"]," +
+            "\"initialSecureStrings\": {\"header-key\": \"header-secret\"}"));
+        ApproovService.resetForTesting();
+        ApproovService.initialize(context, validInitialConfig);
+        ApproovService.addSubstitutionHeader("api-key", null);
+        ApproovService.setServiceMutator(new ApproovDefaultMessageSigning()
+            .setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()));
+        AttesterProxyController.setNextAttestationDirectiveJson(
+            "{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"UNPROTECTED_URL\"}}");
+
+        Metadata headers = new Metadata();
+        headers.put(Metadata.Key.of("api-key", Metadata.ASCII_STRING_MARSHALLER), "header-key");
+        ApproovService.addApproov(targetHost, "/pkg.Service/Method", headers);
+
+        // an API added with -noApproovToken gets its secure strings, as in 3.5.3, but no token or signature
+        assertEquals("header-secret", headers.get(Metadata.Key.of("api-key", Metadata.ASCII_STRING_MARSHALLER)));
+        assertNull(headers.get(Metadata.Key.of("Approov-Token", Metadata.ASCII_STRING_MARSHALLER)));
+        assertNull(headers.get(Metadata.Key.of("Approov-TraceID", Metadata.ASCII_STRING_MARSHALLER)));
+        assertNull(headers.get(Metadata.Key.of("Signature", Metadata.ASCII_STRING_MARSHALLER)));
+    }
+
     // ==================================================================================
-    // SECTION 5: Message Signing
+    // Message signing
     // ==================================================================================
 
     @Test
     public void testInstallMessageSigningAddsSignatureHeaders() throws Exception {
-        reinitWithProtectedHost();
+        initializeWithProtectedHost();
         ApproovDefaultMessageSigning.SignatureParametersFactory factory =
             ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
                 .setUseInstallMessageSigning();
@@ -377,7 +420,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void testAccountMessageSigningAddsSignatureHeaders() throws Exception {
-        reinitWithProtectedHost();
+        initializeWithProtectedHost();
         ApproovDefaultMessageSigning.SignatureParametersFactory factory =
             ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
                 .setUseAccountMessageSigning();
@@ -414,7 +457,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void testUnsupportedAlgorithmFailsClosed() throws Exception {
-        reinitWithProtectedHost();
+        initializeWithProtectedHost();
         // a factory configured with an unsupported algorithm must fail closed
         ApproovDefaultMessageSigning.SignatureParametersFactory factory =
             new ApproovDefaultMessageSigning.SignatureParametersFactory() {

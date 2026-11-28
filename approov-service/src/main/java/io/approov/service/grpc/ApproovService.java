@@ -95,58 +95,51 @@ public class ApproovService {
     /**
      * Initializes the Approov service with an account configuration and an optional comment.
      *
-     * Per TESTING_REQUIREMENTS §1 the service layer never short-circuits an initialization call
-     * carrying a non-empty config based on its own internal state: every non-empty config (including
-     * the same config with a different comment, or a different config) is forwarded directly to the
-     * native Approov SDK. If the native SDK throws (e.g. a different config triggers an
-     * {@link IllegalStateException}) the failure is surfaced and the service-layer state is left
-     * completely unchanged. If the native SDK confirms success (including returning {@code false} for
-     * an already-initialized same config) the service-layer state is reset and re-applied — including
-     * resetting the custom service mutator to the default. An empty config after a valid config is
-     * the only case that is ignored without being forwarded.
+     * Every non-empty config is forwarded to the native Approov SDK. If the SDK rejects the call (for
+     * example a malformed config, or a config that is different from the one already in use) the
+     * error is logged and the service layer state is not changed. If the SDK accepts the call
+     * (including returning {@code false} for the same config) the service layer state is reset to its
+     * defaults, including the service mutator. An empty config after a valid config is ignored and is
+     * not forwarded.
      *
      * @param context the Application context
      * @param config the configuration string, or empty for no SDK initialization
-     * @param comment the comment string, or null for no comment (supports {@code reinit...} / {@code options:...})
+     * @param comment the comment string, or null for no comment; it is passed to the SDK unchanged
      */
     public static synchronized void initialize(Context context, String config, String comment) {
         if (config == null) {
             config = "";
         }
 
-        // §1 Empty Configuration after Valid Configuration: once initialized with a valid config,
-        // ignore any subsequent empty config initialization and do NOT forward it to the SDK.
+        // once initialized with a valid config, ignore an empty config and do not forward it to the SDK
         if (isApproovEnabled() && config.isEmpty()) {
             Log.d(TAG, "ApproovService already initialized with a valid config; ignoring empty configuration");
             return;
         }
 
-        // §1 Configuration Options and Forwarding Requirement: forward all non-empty configs to the
-        // native SDK without any internal short-circuit. State is only modified after the SDK confirms
-        // success, preserving the current operating mode (protected or bypass) on failure.
+        // forward every non-empty config to the native SDK; the state is only changed after the SDK
+        // accepts it, so the current operating mode (protected or bypass) is kept on a failure
         if (!config.isEmpty()) {
+            if (context == null) {
+                Log.e(TAG, "Approov initialization failed: null context");
+                return;
+            }
             try {
                 boolean sdkInitialized = Approov.initialize(context.getApplicationContext(), config, "auto", comment);
                 if (!sdkInitialized) {
-                    // §1 Same Config Re-initialization: the SDK returned false (already initialized
-                    // with the same config); log and treat as success.
+                    // the SDK is already initialized with the same config, which is a success
                     Log.d(TAG, "Approov SDK already initialized");
                 }
-            } catch (IllegalArgumentException e) {
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                // a malformed config or a different config: log it and keep the current state, as 3.5.3
                 Log.e(TAG, "Approov initialization failed: " + e.getMessage());
-                throw e; // service-layer state NOT modified — prior operating mode preserved
-            } catch (IllegalStateException e) {
-                // §1 Different Non-empty Config Re-initialization: surface as a rejection.
-                Log.e(TAG, "Approov initialization failed: " + e.getMessage());
-                throw e; // service-layer state NOT modified — prior operating mode preserved
+                return;
             }
             Approov.setUserProperty("approov-service-grpc/" + BuildConfig.APPROOV_SERVICE_VERSION);
         }
 
-        // §1 Service-Layer State Only Updated On Success / Service Mutator Reset: now that the
-        // platform SDK has confirmed success (or we are in empty-config bypass mode), reset the
-        // service-layer state. This includes resetting the custom service mutator to the default
-        // on every successful initialization so custom overrides do not persist across boundaries.
+        // the SDK accepted the config (or this is empty config bypass mode), so reset the service layer
+        // state, including the service mutator, to its defaults
         initialized = false;
         approovConfigString = null;
         proceedOnNetworkFail = false;
@@ -808,35 +801,36 @@ public class ApproovService {
         Log.i(TAG, "Token for " + host + ": " + approovResults.getLoggableToken());
 
         // route the token fetch status through the active service mutator. If it returns false the
-        // request is forwarded without a token (e.g. unprotected/unknown URL); a failure throws.
-        if (!mutator.handleInterceptorFetchTokenResult(approovResults, host)) {
+        // request is forwarded without a token (e.g. unprotected/unknown URL); a failure throws. An
+        // unprotected URL (an API added with -noApproovToken) still gets its header substitutions.
+        boolean addToken = mutator.handleInterceptorFetchTokenResult(approovResults, host);
+        if (!addToken && (approovResults.getStatus() != Approov.TokenFetchStatus.UNPROTECTED_URL)) {
             return;
         }
 
-        // add the Approov token header, or the fetch status fallback if no real token is available
-        String tokenHeaderKey = getApproovHeader();
-        String tokenPrefix = getApproovPrefix();
-        String token = approovResults.getToken();
-        String tokenHeaderValue;
-        if ((token == null || token.isEmpty()) && getUseApproovStatusIfNoToken()) {
-            // §2 Token Fallback Status: surface the fetch status to the backend in place of a token.
-            tokenHeaderValue = tokenPrefix + approovResults.getStatus().toString();
-        } else {
-            tokenHeaderValue = tokenPrefix + (token == null ? "" : token);
-        }
-        headers.put(Metadata.Key.of(tokenHeaderKey, Metadata.ASCII_STRING_MARSHALLER), tokenHeaderValue);
-        changes.setTokenHeaderKey(tokenHeaderKey);
+        if (addToken) {
+            // add the Approov token header, or the fetch status if no token is available and the
+            // app asked for that with setUseApproovStatusIfNoToken
+            String tokenHeaderKey = getApproovHeader();
+            String tokenPrefix = getApproovPrefix();
+            String token = approovResults.getToken();
+            String tokenHeaderValue;
+            if ((token == null || token.isEmpty()) && getUseApproovStatusIfNoToken()) {
+                tokenHeaderValue = tokenPrefix + approovResults.getStatus().toString();
+            } else {
+                tokenHeaderValue = tokenPrefix + (token == null ? "" : token);
+            }
+            headers.put(Metadata.Key.of(tokenHeaderKey, Metadata.ASCII_STRING_MARSHALLER), tokenHeaderValue);
+            changes.setTokenHeaderKey(tokenHeaderKey);
 
-        // emit the trace ID header if a trace ID header name is configured
-        String traceIDHeaderKey = getApproovTraceIDHeader();
-        if (traceIDHeaderKey != null && !traceIDHeaderKey.isEmpty()) {
-            // §2 Missing Artifacts Fallback: when a trace ID header is configured, emit it even if
-            // the SDK returns an empty/absent trace ID, so the backend still sees evidence that
-            // Approov processing occurred (mirrors the token header, which is always emitted).
+            // add the trace ID header if a header name is set and the SDK gives a trace ID; an empty
+            // header is not sent, because message signing cannot cover an empty header value
+            String traceIDHeaderKey = getApproovTraceIDHeader();
             String traceID = approovResults.getTraceID();
-            headers.put(Metadata.Key.of(traceIDHeaderKey, Metadata.ASCII_STRING_MARSHALLER),
-                    traceID == null ? "" : traceID);
-            changes.setTraceIDHeaderKey(traceIDHeaderKey);
+            if ((traceIDHeaderKey != null) && !traceIDHeaderKey.isEmpty() && (traceID != null) && !traceID.isEmpty()) {
+                headers.put(Metadata.Key.of(traceIDHeaderKey, Metadata.ASCII_STRING_MARSHALLER), traceID);
+                changes.setTraceIDHeaderKey(traceIDHeaderKey);
+            }
         }
 
         // deal with any header substitutions, which may require further fetches but these should be
@@ -853,8 +847,7 @@ public class ApproovService {
                 Log.d(TAG, "Substituting header: " + header + ", " + approovResults.getStatus().toString());
                 if (mutator.handleInterceptorHeaderSubstitutionResult(approovResults, header)) {
                     String secureString = approovResults.getSecureString();
-                    // §2 Missing Artifacts Fallback: if substitution yields an empty value the
-                    // original placeholder should remain in place.
+                    // if the secure string is empty then the original placeholder stays in place
                     if (secureString != null && !secureString.isEmpty()) {
                         String substitutedValue = prefix + secureString;
                         headers.removeAll(key);
