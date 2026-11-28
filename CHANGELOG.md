@@ -4,6 +4,53 @@ All notable changes to this package will be documented in this file.
 
 The format is based on Keep a Changelog and this project adheres to Semantic Versioning.
 
+## [3.7.0] - YYYY-MM-DD
+
+Entries marked **Breaking** need a source change. See [Upgrading from 3.5.x](README.md#upgrading-from-35x).
+
+### Added
+- `ApproovServiceMutator`, installed with `setServiceMutator`, holds the decisions of the package. `ApproovServiceMutator.CLOSE_FAILURE`, the default, keeps the 3.5.3 decisions, and `ALWAYS_PROCEED` never aborts a call. See [what happens by default](ADVANCED.md#what-happens-by-default).
+- Message signing (RFC 9421) with `ApproovDefaultMessageSigning`. It is off until you install it, and adds the install signature by default. `setUseInstallAndAccountMessageSigning()` adds the account signature too, and `setUseAccountMessageSigning()` gives the account signature only. See [message signing](ADVANCED.md#message-signing).
+- `ApproovDefaultMessageSigning.combined()` and `combined(ApproovServiceMutator decisions)` give a signer that adds both signatures and makes the decisions you pass, for example `combined(ApproovServiceMutator.ALWAYS_PROCEED)`.
+- The message signing helper classes are in `io.approov.util.grpc.sig` and `io.approov.util.grpc.http.sfv`. Google Tink 1.23.0 is bundled in the AAR and relocated, so the published POM adds no dependency.
+- `getAccountMessageSignature` and `getInstallMessageSignature`.
+- `getServerAdjustedCurrentTimeMS()`, the current time adjusted to the Approov servers' clock. Message signatures take their `created` and `expires` times from it.
+- The `Approov-TraceID` header, sent when the SDK gives a trace ID. Use `setTraceIDHeader` to change its name or to disable it.
+- `setUseApproovStatusIfNoToken`, which sends the token fetch status in the token header when no token is available.
+- `addExclusionURLRegex` and `removeExclusionURLRegex`, which send matching calls untouched. See [excluding URLs](ADVANCED.md#excluding-urls).
+- `setLoggingLevel(ApproovLogLevel)`, `INFO` by default. See [diagnostics](ADVANCED.md#diagnostics).
+- `initialize(context, config, comment)`, which passes the comment to the SDK unchanged.
+- `ApproovFetchStatusException`, which carries the token fetch status in `getTokenFetchStatus()`.
+- The names shared by all Approov packages: `isApproovServiceEnabled()`, `isApproovProtectionEnabled()`, `setTokenHeader(header, prefix)`, `getTokenHeader()`, `getTokenPrefix()`, `setTraceIDHeader(header)`, `getTraceIDHeader()` and `setInstallAttributes(attrs)`.
+
+### Changed
+- **Breaking:** `initialize` throws `IllegalArgumentException` for a `null` context or a `null` config. It passes on the SDK's `IllegalArgumentException` for a config that is not valid, and `IllegalStateException` for a config that is different from the one in use. 3.5.3 logged these and returned. Put `initialize` in a `try`/`catch` block.
+- The package depends on Approov SDK 3.7.0, where 3.5.3 depended on 3.5.3.
+- A failed token fetch only affects calls to your Approov API domains, the hosts in your pin set. Calls to other hosts are sent untouched.
+- On `NO_APPROOV_SERVICE`, a call to an Approov API domain carries the token header with an empty token, or the status with `setUseApproovStatusIfNoToken(true)`.
+- A failed secure string fetch no longer fails the call. The status name replaces the placeholder after any prefix, such as `api-key: REJECTED`, so a backend that checks the value must expect it. A value that is not a secure string key (`UNKNOWN_KEY`) is left as your app wrote it.
+- A token fetch failure other than a network failure throws `ApproovFetchStatusException`, a subclass of `ApproovException`.
+- Each successful `initialize` resets the configuration to its defaults, so make your configuration calls after it. An empty config after protection is on is ignored.
+- In bypass mode (`""`), calls go out unchanged, and the methods that call the SDK throw `ApproovException` with the message `<method>: SDK not initialized`.
+- Connection validation checks the pins against the certificate chain that the device trust store accepted. It matches the host without regard to case and ignores one trailing dot. If the pins cannot be read, the connection fails. It logs one warning for each Approov host with no pins and no Managed Trust Roots.
+- A pin change applies to new connections. Rebuild a long-lived channel to apply it at once.
+- The loggable token of each call is logged at `DEBUG` only.
+- `getLastARC()` returns the ARC of the last fetch and makes no fetch of its own.
+
+### Deprecated
+- `setApproovHeader` and `setApproovTraceIDHeader`. Use `setTokenHeader(header, prefix)` and `setTraceIDHeader(header)`.
+- `getMessageSignature(message)`. Use `getAccountMessageSignature`.
+- `ApproovNetworkException`. Catch `ApproovFetchStatusException` and check `getTokenFetchStatus()`. It is still thrown.
+
+### Removed
+- **Breaking:** `setProceedOnNetworkFail(boolean)`. In 3.5.3, `setProceedOnNetworkFail(true)` let a call go ahead without a token after a network failure. Install `ApproovServiceMutator.ALWAYS_PROCEED` or turn on `setUseApproovStatusIfNoToken(true)`.
+- **Breaking:** `prefetch()`. The SDK does the prefetch itself.
+
+### Fixed
+- A `null` prefix in `setTokenHeader` or `setApproovHeader` is no prefix. It no longer adds the text `null` before the token.
+- Each call's token is bound to the value of its own binding header.
+- A secure string header has one value after substitution.
+
 ## [3.5.4] - 2026-11-30
 
 Entries marked **Breaking** need a source change.

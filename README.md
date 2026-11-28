@@ -1,4 +1,4 @@
-# Approov Service for Android Java Clients using gRPC
+# Approov Package for gRPC on Android
 
 ![Java](https://img.shields.io/badge/Java-8%2B-007396?logo=openjdk&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-minSdk%2023-3DDC84?logo=android&logoColor=white)
@@ -6,112 +6,142 @@
 ![Message Signing](https://img.shields.io/badge/Message%20Signing-RFC%209421-1f6feb)
 ![Build](https://github.com/approov/approov-service-android-java-grpc/actions/workflows/build_and_test.yml/badge.svg)
 
-A wrapper for the [Approov SDK](https://github.com/approov/approov-android-sdk) to enable easy integration when using [`gRPC-Java`](https://github.com/grpc/grpc-java) on Android for making the API calls that you wish to protect with Approov. In order to use this you will need a trial or paid [Approov](https://www.approov.io) account.
+This package adds [Approov](https://www.approov.io) to an Android app that uses [gRPC-Java](https://github.com/grpc/grpc-java). After you initialize it, the package adds an Approov token to each gRPC call that your app makes to your API domains through an `ApproovClientInterceptor`. The token, a signed JWT, provides proof of attestation. Your backend checks it to decide whether to accept or reject the call. A valid token shows that the call came from a genuine, unmodified copy of your app on a device that passed Approov's checks.
 
-This page provides the steps for integrating Approov into your app. Additionally, a step-by-step tutorial guide using our [Shapes App Example](https://github.com/approov/quickstart-android-java-grpc/blob/master/SHAPES-EXAMPLE.md) is also available.
+The package also checks the TLS connection to each of your API domains, when you build the channel with `ApproovChannelBuilder`. A connection goes ahead only if both the operating system and your Approov account configuration trust it. [Connection validation](ADVANCED.md#connection-validation) has the details.
 
-To follow this guide you should have received an onboarding email for a trial or paid Approov account.
+## BEFORE YOU START
 
-## ADDING APPROOV SERVICE DEPENDENCY
-The Approov integration is available via [`Maven Central`](https://mvnrepository.com/repos/central). This allows inclusion into the project by simply specifying a dependency in the `build.gradle` file for the app:
+You need:
+
+* an Approov account, trial or paid, and its [account ID](#your-account-id)
+* your API domains [added to Approov](https://docs.approov.io/getting-started/add-api-domains/). The package adds a token only to calls to these domains.
+
+Then follow the steps below. Each step makes the next one possible:
+
+1. [Add the dependency](#adding-the-dependency). This gives your app `ApproovService`.
+2. [Initialize](#initializing) `ApproovService` with your account ID. This turns on Approov protection.
+3. [Make your calls](#making-calls) through a channel from `ApproovChannelBuilder` and a stub with `ApproovClientInterceptor`. Your calls to your API domains then carry a token.
+4. [Look in the debug log](ADVANCED.md#diagnostics) to see that each call carries a token.
+5. [Register your app and check tokens on your backend](#next-steps). Until your backend checks the token, your API is not protected.
+
+Optional features are in [ADVANCED.md](ADVANCED.md). Every method is in [REFERENCE.md](REFERENCE.md). A step-by-step example is in the [gRPC quickstart](https://github.com/approov/quickstart-android-java-grpc).
+
+## ADDING THE DEPENDENCY
+
+Make sure `mavenCentral()` is in your repositories. Then add the package to your app's Gradle dependencies:
 
 ```groovy
-implementation("io.approov:service.grpc:3.5.4")
+implementation("io.approov:service.grpc:3.7.0")
+implementation("io.grpc:grpc-okhttp:1.69.0")
 ```
 
-Make sure you do a Gradle sync after making these changes.
+Your app uses gRPC types, such as `ManagedChannel`, so declare gRPC in your app too. The package is built against `grpc-okhttp` 1.69.0. Gradle uses the highest gRPC version that anything in your app asks for. Keep all your `io.grpc` artifacts, such as `grpc-stub`, on the same version.
 
-This package is an open-source wrapper layer that allows you to easily use Approov with `gRPC-Java`. It has a further dependency on the closed-source [Approov SDK](https://central.sonatype.com/artifact/io.approov/approov-android-sdk).
+The package supports Android 6.0 (API level 23) and later. It depends on the Approov Android SDK 3.7.0.
 
-## MANIFEST CHANGES
-The following app permissions need to be available in the manifest to use Approov:
+Add these permissions to your app manifest:
 
 ```xml
 <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 <uses-permission android:name="android.permission.INTERNET" />
 ```
 
-Note that the minimum SDK version you can use with the Approov package is 23 (Android 6.0).
+If your app targets Android 11 (API level 30) or later, read [Targeting Android 11 and above](https://approov.io/docs/latest/approov-usage-documentation/#targeting-android-11-and-above).
 
-Please read the [Targeting Android 11 and Above](https://approov.io/docs/latest/approov-usage-documentation/#targeting-android-11-and-above) section of the reference documentation if targeting Android 11 (API level 30) or above.
+Next, [initialize the package](#initializing).
 
-## INITIALIZING APPROOV SERVICE
-In order to use the `ApproovService` you must initialize it when your app is created, usually in the `onCreate` method of your custom `Application` class. If the config is not valid, `initialize` logs the error and the service layer stays uninitialized, so gRPC calls through the interceptor fail. To continue without Approov protection, initialize again with an empty config (bypass mode):
+## INITIALIZING
+
+Initialize `ApproovService` once, when your app starts, with your Approov account ID. Do this in the `onCreate` method of your `Application` class. A gRPC call through `ApproovClientInterceptor` before `initialize` fails.
 
 ```java
+import android.util.Log;
 import io.approov.service.grpc.ApproovService;
 
 public class YourApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
-        ApproovService.initialize(getApplicationContext(), "<enter-your-config-string-here>");
-        if (!ApproovService.isInitialized()) {
-            // the error is in the log; bypass mode sends requests without Approov protection
+        try {
+            // your Approov account ID, from your onboarding email or "approov sdk -getConfigString"
+            ApproovService.initialize(getApplicationContext(), "<your-approov-account-id>");
+            if (ApproovService.isApproovServiceEnabled() && ApproovService.isApproovProtectionEnabled())
+                Log.i("YourApp", "Approov initialized; deviceID=" + ApproovService.getDeviceID());
+        } catch (Exception e) {
+            // the value passed was not a valid account ID; run without Approov rather than not at all
+            Log.e("YourApp", "Approov account ID rejected; starting in bypass mode", e);
             ApproovService.initialize(getApplicationContext(), "");
         }
+        // then configure, after initialize (which resets the configuration) and before the
+        // app makes protected calls; only the settings your app uses, for example:
+        // ApproovService.setTokenHeader("authorization", "Bearer ");
+        // ApproovService.addSubstitutionHeader("api-key", null);
     }
 }
 ```
 
-The `<enter-your-config-string-here>` is a custom string that configures your Approov account access. This will have been provided in your Approov onboarding email.
+About this example:
 
-On success the example logs the Approov **device ID** (`getDeviceID()`) and an **app-generated session/correlation id** (a UUID, or any session/user identifier you use) so a given install can be correlated across your app logs, backend, and the Approov [Live Metrics](https://approov.io/docs/latest/approov-usage-documentation/#metrics-graphs). If initialization fails, the example re-initializes with an empty config so the app keeps working — but those requests go out **without Approov protection**, so treat the backend as the enforcement point.
+* `initialize` throws if the account ID is not valid or is different from the one in use. The `catch` block then starts the package in **bypass mode**, by initializing with `""`. In bypass mode the package sends calls without Approov protection. You can also use bypass mode as a feature flag: initialize with `""` to start your app without Approov.
+* Logging the installation device ID is optional. Approov identifies an installation only by its device ID. Log it next to your own user or session ID for correlation.
+* Make your configuration calls after `initialize`, before the app makes protected calls. Each `initialize` resets the configuration to its defaults, so the package loses a setting made before it. See [initialize, then configure](ADVANCED.md#initialize-then-configure).
 
-## USING APPROOV SERVICE
-### Creating Pinned gRPC Channels
-Create secure pinned gRPC channels by using the `ApproovChannelBuilder` instead of the usual `ManagedChannelBuilder`:
+### Your account ID
+
+Your account ID is in your onboarding email. The Approov CLI also shows it at any time, which calls it the SDK config string:
+
+```sh
+approov sdk -getConfigString
+```
+
+The account ID is the same for every app in your account, and it is not a secret. The whole value must reach the app unchanged, including its punctuation.
+
+When the package is initialized, [make your calls](#making-calls) through it.
+
+## MAKING CALLS
+
+Build the channel with `ApproovChannelBuilder` in place of `ManagedChannelBuilder`. This gives a TLS channel that checks the connection to your API domains. Then add an `ApproovClientInterceptor` to each stub that makes calls you want to protect:
 
 ```java
 import io.approov.service.grpc.ApproovChannelBuilder;
+import io.approov.service.grpc.ApproovClientInterceptor;
 import io.grpc.ManagedChannel;
 
-String host = "grpc.example.com";
-int port = 443;
-ManagedChannel channel = ApproovChannelBuilder.forAddress(host, port).build();
+ManagedChannel channel = ApproovChannelBuilder.forAddress("grpc.example.com", 443).build();
+ExampleGrpc.ExampleBlockingStub stub = ExampleGrpc.newBlockingStub(channel)
+        .withInterceptors(new ApproovClientInterceptor(channel));
 ```
 
-### Adding the Approov Interceptor
-Add Approov-enabled remote procedure call stubs by adding an `ApproovClientInterceptor`, which adds the `Approov-Token` header and may also substitute header values when using secrets protection:
+The interceptor adds the Approov token to the metadata of each call. It can also replace header values with [secure strings](ADVANCED.md#secure-strings). Use a TLS channel for every call that the interceptor protects. The interceptor cannot see whether a channel uses TLS.
 
-```java
-import io.approov.service.grpc.ApproovClientInterceptor;
+## CUSTOMIZING THE BEHAVIOUR
 
-// Get calling stub
-ExampleGrpc.ExampleBlockingStub stub = ExampleGrpc.newBlockingStub(channel);
-stub = stub.withInterceptors(new ApproovClientInterceptor(channel));
-```
+[ADVANCED.md](ADVANCED.md) explains how the package behaves and how to customize it:
 
-For gRPC services configured to be protected with an Approov token, this adds the `Approov-Token` header and pins the connection. This may also substitute header values when using secrets protection.
+* [What each call carries](ADVANCED.md#what-each-call-carries), and [what happens when a token fetch fails](ADVANCED.md#what-happens-by-default). By default, a call fails if the device has a network problem. It goes ahead with an empty token header if the app cannot reach the Approov service.
+* [Service mutators](ADVANCED.md#service-mutators), which change those decisions. For example, a mutator can send calls without a valid token. It can also fail a call on chosen errors.
+* [Message signing](ADVANCED.md#message-signing), which you install with one call, for example `ApproovDefaultMessageSigning.combined(ApproovServiceMutator.ALWAYS_PROCEED)`
+* [Header names](ADVANCED.md#header-names), [secure strings](ADVANCED.md#secure-strings), [token binding](ADVANCED.md#token-binding) and [excluded URLs](ADVANCED.md#excluding-urls)
+* [Diagnostics](ADVANCED.md#diagnostics), which show the result of each token fetch in the log
 
-Approov errors will generate an `ApproovException`, which is a subclass of `Exception`. This may be further specialized into:
-
-* `ApproovRejectionException`: Attestation has been rejected. The `ARC` and `rejectionReasons` may contain specific device information to help with troubleshooting.
-* `ApproovNetworkException`: Temporary networking issue; the request should generally be retried.
-
-## CHECKING IT WORKS
-Initially you won't have set which API domains to protect, so any protected call will not add anything. It will have called Approov though and made contact with the Approov cloud service. You will see logging from Approov saying `UNKNOWN_URL`.
-
-Your Approov onboarding email should contain a link allowing you to access [Live Metrics Graphs](https://approov.io/docs/latest/approov-usage-documentation/#metrics-graphs). After you've run your app with Approov integration you should be able to see the results in the live metrics within a minute or so. At this stage you could even release your app to get details of your app population and the attributes of the devices they are running upon.
+Then continue with the [next steps](#next-steps).
 
 ## NEXT STEPS
-To actually protect your APIs and/or secrets there are some further steps. Approov provides two different options for protection:
 
-* [API PROTECTION](https://github.com/approov/quickstart-android-java-grpc/blob/master/API-PROTECTION.md): You should use this if you control the backend API(s) being protected and are able to modify them to ensure that a valid Approov token is being passed by the app. An [Approov Token](https://approov.io/docs/latest/approov-usage-documentation/#approov-tokens) is a short-lived cryptographically signed JWT proving the authenticity of the call.
+1. [Register your app's signing certificate](https://docs.approov.io/getting-started/add-app-signing-certificates/), so that your release builds pass attestation.
+2. [Check tokens on your backend](https://docs.approov.io/getting-started/integrate-backend/), and signatures if you installed message signing. This is the step that protects your API.
+3. [Go live](https://docs.approov.io/getting-started/go-live/). Monitor first, then let your backend reject calls without a valid token.
 
-* [SECRETS PROTECTION](https://github.com/approov/quickstart-android-java-grpc/blob/master/SECRETS-PROTECTION.md): This allows app secrets, including API keys for 3rd party services, to be protected so that they no longer need to be included in the released app code. These secrets are only made available to valid apps at runtime.
+## UPGRADING FROM 3.5.x
 
-Note that it is possible to use both approaches side-by-side in the same app.
+Read the [changelog](CHANGELOG.md) for the full list of changes. Test your app and backend together.
 
----
+### Code changes
 
-## Useful Links
+* Put `initialize` in a `try`/`catch` block, as in [initializing](#initializing). In 3.5.x, `initialize` logged an account ID that was not valid or was different, and returned. Now the exception of the SDK reaches your code. A `null` context or a `null` account ID throws `IllegalArgumentException`. Pass `""` for bypass mode.
+* `setProceedOnNetworkFail` is removed. In 3.5.x, `setProceedOnNetworkFail(true)` let a call go ahead without a token after a network failure. To go ahead now, install `ApproovServiceMutator.ALWAYS_PROCEED` or turn on `setUseApproovStatusIfNoToken(true)`.
+* `prefetch` is removed. The SDK does the prefetch itself.
+* Optional: change `setApproovHeader` to `setTokenHeader`, `getMessageSignature` to `getAccountMessageSignature`, and a `catch` of `ApproovNetworkException` to `ApproovFetchStatusException`. The old names still work, but are deprecated.
 
-- [Approov SDK](https://github.com/approov/approov-android-sdk)
-- [gRPC-Java Documentation](https://grpc.io/docs/languages/java/)
-- [Approov Website](https://www.approov.io)
-- [Quickstart Guide](https://github.com/approov/quickstart-android-java-grpc)
-- [Shapes App Example](https://github.com/approov/quickstart-android-java-grpc/blob/master/SHAPES-EXAMPLE.md)
-- [Changelog](CHANGELOG.md)
-- [Reference Documentation](REFERENCE.md)
-- [Usage Guide](USAGE.md)
+Your backend can now receive a token header with an empty token, or a status name in place of a secure string. See [what each call carries](ADVANCED.md#what-each-call-carries).
