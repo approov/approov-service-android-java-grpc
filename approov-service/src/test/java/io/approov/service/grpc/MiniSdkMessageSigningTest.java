@@ -120,8 +120,11 @@ public class MiniSdkMessageSigningTest {
     public void setUp() {
         context = ApplicationProvider.getApplicationContext();
         AttesterProxyController.reset();
+        AttesterProxyController.resetSdkForTesting();
+        // the pin set lists HOST, so that it is an Approov API domain
         AttesterProxyController.loadScenarioJson("{\"activeCase\": \"signing\", \"cases\": {\"signing\": {"
-                + "\"protectedDomains\": [\"" + HOST + "\"]}}}");
+                + "\"protectedDomains\": [\"" + HOST + "\"],"
+                + "\"pins\": {\"public-key-sha256\": {\"" + HOST + "\": []}}}}}");
         hook = new Hook();
         AttesterProxyController.setCallHook(hook);
         ApproovService.resetForTesting();

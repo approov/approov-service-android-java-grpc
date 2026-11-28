@@ -13,6 +13,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.ConscryptMode;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -51,6 +52,9 @@ import okhttp3.tls.HeldCertificate;
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
+// the real handshake runs on the JDK TLS provider, as Conscrypt needs reflective access to java.net
+// that the test JVM does not give
+@ConscryptMode(ConscryptMode.Mode.OFF)
 public class ValidatedChainPinningTest {
     private static final String HOST = "localhost";
 

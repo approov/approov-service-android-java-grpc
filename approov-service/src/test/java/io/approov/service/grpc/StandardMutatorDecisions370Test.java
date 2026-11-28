@@ -59,7 +59,8 @@ public class StandardMutatorDecisions370Test extends RequestPathTestBase {
         startProtected();
         status = useStatusSdk();
         status.tokenStatus = tokenStatus;
-        status.tokenValue = TOKEN;
+        // the SDK only gives a token with SUCCESS
+        status.tokenValue = (tokenStatus == Approov.TokenFetchStatus.SUCCESS) ? TOKEN : "";
         ApproovService.setServiceMutator(mutator);
     }
 
