@@ -40,16 +40,22 @@ public class ApproovChannelBuilder extends ManagedChannelBuilder<ApproovChannelB
 
     public ApproovChannelBuilder(String target) {
         channelBuilder = OkHttpChannelBuilder.forTarget(target);
-        HostnameVerifier pinningHostnameVerifier =
-                new ApproovPinningHostnameVerifier(HttpsURLConnection.getDefaultHostnameVerifier());
-        channelBuilder.hostnameVerifier(pinningHostnameVerifier);
+        channelBuilder.hostnameVerifier(pinningHostnameVerifier());
     }
 
     public ApproovChannelBuilder(String target, ChannelCredentials creds) {
         channelBuilder = OkHttpChannelBuilder.forTarget(target, creds);
-        HostnameVerifier pinningHostnameVerifier =
-                new ApproovPinningHostnameVerifier(HttpsURLConnection.getDefaultHostnameVerifier());
-        channelBuilder.hostnameVerifier(pinningHostnameVerifier);
+        channelBuilder.hostnameVerifier(pinningHostnameVerifier());
+    }
+
+    /**
+     * Makes the HostnameVerifier that checks the Approov pins of the host at each TLS handshake, after the
+     * platform default HostnameVerifier passes.
+     *
+     * @return the pinning HostnameVerifier
+     */
+    private static HostnameVerifier pinningHostnameVerifier() {
+        return new ApproovPinningHostnameVerifier(HttpsURLConnection.getDefaultHostnameVerifier());
     }
 
     public static ApproovChannelBuilder forAddress(String host, int port) {

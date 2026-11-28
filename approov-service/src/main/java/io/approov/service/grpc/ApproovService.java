@@ -25,7 +25,6 @@ import com.criticalblue.approovsdk.Approov;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -1225,29 +1224,20 @@ public class ApproovService {
     }
 
     /**
-     * Gets the list of pins for a URL domain (hostname part only). If there are no pins associated with the specific
-     * hostname domain then we use any pins associated with the "*" domain. If the returned list is empty then that
-     * indicates that a connection to the host is not specifically pinned.
+     * Gets the SDK public-key-sha256 pin set, which maps each Approov API domain, as the SDK spells it, to its
+     * base64 pins and the "*" key to the managed trust roots. The pinning HostnameVerifier reads it at each
+     * TLS handshake and looks up the pins of a host with normalizeHost on both sides.
      *
-     * @param hostname is the name of the host (domain) for which to get the pins
-     * @return set of strings providing the pins in base64 encoding, may be empty
+     * @return the pin set
+     * @throws IllegalStateException if the SDK gives no pin set
+     * @throws RuntimeException if the SDK fails to give the pin set
      */
-    static Set<String> getPins(String hostname) {
-        // extract the set of valid pins for the hostname
-        Set<String> pins = new HashSet<>();
-        if (!isApproovEnabled())
-            return pins;
+    static Map<String, List<String>> getPinSet() {
         @SuppressWarnings("unchecked")
         Map<String, List<String>> allPins = Approov.getPins("public-key-sha256");
-        List<String> hostPins = allPins.get(hostname);
-        if ((hostPins != null) && hostPins.isEmpty())
-            // if there are no pins associated with the hostname domain then we use any pins associated with the "*"
-            // domain for managed trust roots (note we do not apply this to domains that are not added at all)
-            hostPins = allPins.get("*");
-        if (hostPins != null)
-            pins.addAll(hostPins);
-
-        return pins;
+        if (allPins == null)
+            throw new IllegalStateException("getPins returned no pins");
+        return allPins;
     }
 
     /**
