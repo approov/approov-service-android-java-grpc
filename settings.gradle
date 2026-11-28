@@ -8,7 +8,7 @@ if (localPropertiesFile.exists()) {
 
 // NOTE: These dependencies and subprojects are included for testing purposes only.
 // This is a testing requirement and has no production dependency at all.
-def miniSdkRoot = localProperties.getProperty('miniSdkAndroidRoot', '../core-service-layers-testing/mini-sdk/android')
+def miniSdkRoot = localProperties.getProperty('miniSdkAndroidRoot', '../core-service-layers-testing/mini-sdk-3.7.0/android')
 def approovSdkDir = new File(miniSdkRoot, 'approov-sdk')
 def testSupportDir = new File(miniSdkRoot, 'test-support')
 

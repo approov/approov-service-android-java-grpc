@@ -18,15 +18,16 @@
 
 package io.approov.service.grpc;
 
+import java.net.URI;
+import java.net.URISyntaxException;
+
 import io.grpc.CallOptions;
 import io.grpc.Channel;
 import io.grpc.ClientCall;
 import io.grpc.ClientInterceptor;
-import io.grpc.ClientInterceptors.CheckedForwardingClientCall;
+import io.grpc.ForwardingClientCall.SimpleForwardingClientCall;
 import io.grpc.Metadata;
 import io.grpc.MethodDescriptor;
-import io.grpc.Status;
-import io.grpc.internal.GrpcUtil;
 
 public class ApproovClientInterceptor implements ClientInterceptor {
 
@@ -48,7 +49,22 @@ public class ApproovClientInterceptor implements ClientInterceptor {
      * @param channel is the channel for which to fetch the Approov token
      */
     public ApproovClientInterceptor(Channel channel) {
-        this(GrpcUtil.authorityToUri(channel.authority()).getHost());
+        this(hostOf(channel.authority()));
+    }
+
+    /**
+     * Gets the host part of a channel authority, as a URI with this authority gives it.
+     *
+     * @param authority is the channel authority, such as "host:port"
+     * @return the host part of the authority
+     * @throws IllegalArgumentException if the authority is not valid
+     */
+    static String hostOf(String authority) {
+        try {
+            return new URI(null, authority, null, null, null).getHost();
+        } catch (URISyntaxException e) {
+            throw new IllegalArgumentException("Invalid authority: " + authority, e);
+        }
     }
 
     @Override
@@ -66,7 +82,7 @@ public class ApproovClientInterceptor implements ClientInterceptor {
      * are configured to be Approov protected.
      * Note that an invocation of start may cause an Approov token to be fetched over the network.
      */
-    private final class ApproovClientCall<ReqT, RespT> extends CheckedForwardingClientCall<ReqT, RespT> {
+    private final class ApproovClientCall<ReqT, RespT> extends SimpleForwardingClientCall<ReqT, RespT> {
 
         /** RPC path ("/package.Service/Method") threaded through for signing and exclusion matching */
         private final String path;
@@ -78,13 +94,13 @@ public class ApproovClientInterceptor implements ClientInterceptor {
         }
 
         @Override
-        protected void checkedStart(Listener<RespT> responseListener, Metadata headers) throws Exception {
+        public void start(Listener<RespT> responseListener, Metadata headers) {
             try {
                 ApproovService.addApproov(host, path, headers);
-            } catch (ApproovNetworkException e) {
-                throw Status.UNAVAILABLE.withDescription(e.getMessage()).withCause(e).asException();
+                super.start(responseListener, headers);
+            } catch (Exception e) {
+                super.cancel(null, e);
             }
-            delegate().start(responseListener, headers);
         }
     }
 

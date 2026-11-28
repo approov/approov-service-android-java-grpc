@@ -1,6 +1,6 @@
-package io.approov.util.sig;
+package io.approov.util.grpc.sig;
 
-import io.approov.util.http.sfv.StringItem;
+import io.approov.util.grpc.http.sfv.StringItem;
 
 /**
  * @author jricher

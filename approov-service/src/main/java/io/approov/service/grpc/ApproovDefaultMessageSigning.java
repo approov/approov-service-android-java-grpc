@@ -20,6 +20,7 @@ package io.approov.service.grpc;
 import android.util.Base64;
 import android.util.Log;
 
+import java.security.GeneralSecurityException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -29,11 +30,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import io.approov.util.http.sfv.ByteSequenceItem;
-import io.approov.util.http.sfv.Dictionary;
-import io.approov.util.sig.ComponentProvider;
-import io.approov.util.sig.SignatureBaseBuilder;
-import io.approov.util.sig.SignatureParameters;
+import io.approov.util.grpc.tink.subtle.EllipticCurves;
+import io.approov.util.grpc.http.sfv.ByteSequenceItem;
+import io.approov.util.grpc.http.sfv.Dictionary;
+import io.approov.util.grpc.sig.ComponentProvider;
+import io.approov.util.grpc.sig.SignatureBaseBuilder;
+import io.approov.util.grpc.sig.SignatureParameters;
 import io.grpc.Metadata;
 
 /**
@@ -217,7 +219,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
                 }
                 // Decode the signature from ASN.1 DER format. A malformed signature is also fail-open.
                 try {
-                    signature = decodeASN1DERES256Signature(derSignature);
+                    signature = es256DerToRaw(derSignature);
                 } catch (IllegalArgumentException e) {
                     Log.e(TAG, "failed to decode ASN.1 DER install signature, skipping signing: " + e.getMessage());
                     return request;
@@ -294,109 +296,26 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
     }
 
     /**
-     * Decodes an ASN.1 DER encoded ES256 signature into the "raw" r||s signature format (32 + 32
-     * bytes). This is a pure byte parser - it intentionally avoids any third-party ASN.1 dependency.
+     * Converts an ASN.1 DER encoded ECDSA P-256 signature, as the SDK returns the install message signature,
+     * to the raw 64 byte r||s form that ecdsa-p256-sha256 requires. Only the canonical DER encoding of the
+     * result is accepted, since the Tink conversion does not check that r and s fit in 32 bytes.
      *
-     * @param signature The ASN.1 DER encoded signature bytes.
-     * @return The 64 byte raw signature (r concatenated with s).
-     * @throws IllegalArgumentException if the input is not a valid ASN.1 DER ES256 signature.
+     * @param der is the DER encoded signature
+     * @return the raw r||s signature
+     * @throws IllegalArgumentException if der is not a canonical DER ES256 signature
      */
-    static byte[] decodeASN1DERES256Signature(byte[] signature) {
-        int offset = 0;
-
-        // Ensure signature has at least 2 bytes (tag and length)
-        if (signature.length < 2) {
-            throw new IllegalArgumentException("ASN.1 DER signature too short");
+    static byte[] es256DerToRaw(byte[] der) {
+        byte[] raw;
+        byte[] canonical;
+        try {
+            raw = EllipticCurves.ecdsaDer2Ieee(der, 64);
+            canonical = EllipticCurves.ecdsaIeee2Der(raw);
+        } catch (GeneralSecurityException | RuntimeException e) {
+            throw new IllegalArgumentException("Not an ASN.1 DER ES256 signature: " + e, e);
         }
-
-        // Ensure the signature starts with a valid ASN.1 sequence
-        if ((signature[offset] & 0xFF) != 0x30) {
-            throw new IllegalArgumentException("Invalid ASN.1 DER sequence");
-        }
-        offset += 1;
-
-        // Read the total length of the sequence
-        int sequenceLength = signature[offset] & 0xFF;
-        offset += 1;
-
-        if (sequenceLength != signature.length - 2) {
-            throw new IllegalArgumentException("Invalid ASN.1 DER sequence length");
-        }
-
-        // Ensure there are at least 2 more bytes for r's tag and length
-        if (offset + 2 > signature.length) {
-            throw new IllegalArgumentException("Truncated ASN.1 DER signature reading r");
-        }
-
-        // Decode the first integer (r)
-        if ((signature[offset] & 0xFF) != 0x02) {
-            throw new IllegalArgumentException("Invalid ASN.1 DER integer for r");
-        }
-        offset += 1;
-
-        int rLength = signature[offset] & 0xFF;
-        offset += 1;
-
-        if (offset + rLength > signature.length) {
-            throw new IllegalArgumentException("Truncated ASN.1 DER signature reading r value");
-        }
-        byte[] rBytes = Arrays.copyOfRange(signature, offset, offset + rLength);
-        offset += rLength;
-
-        // Ensure there are at least 2 more bytes for s's tag and length
-        if (offset + 2 > signature.length) {
-            throw new IllegalArgumentException("Truncated ASN.1 DER signature reading s");
-        }
-
-        // Decode the second integer (s)
-        if ((signature[offset] & 0xFF) != 0x02) {
-            throw new IllegalArgumentException("Invalid ASN.1 DER integer for s");
-        }
-        offset += 1;
-
-        int sLength = signature[offset] & 0xFF;
-        offset += 1;
-
-        if (offset + sLength > signature.length) {
-            throw new IllegalArgumentException("Truncated ASN.1 DER signature reading s value");
-        }
-        byte[] sBytes = Arrays.copyOfRange(signature, offset, offset + sLength);
-        offset += sLength;
-
-        // Ensure the entire signature has been processed
-        if (offset != signature.length) {
-            throw new IllegalArgumentException("Extra data in ASN.1 DER signature");
-        }
-
-        byte[] r = to32ByteArray(rBytes);
-        byte[] s = to32ByteArray(sBytes);
-        byte[] raw = new byte[r.length + s.length];
-        System.arraycopy(r, 0, raw, 0, r.length);
-        System.arraycopy(s, 0, raw, r.length, s.length);
+        if (!Arrays.equals(canonical, der))
+            throw new IllegalArgumentException("Not an ASN.1 DER ES256 signature: integer exceeds 32 bytes");
         return raw;
-    }
-
-    /**
-     * Converts one part of an ASN.1 DER encoded ES256 signature to a byte array of exactly 32 bytes.
-     *
-     * @param bytes The raw integer bytes.
-     * @return A byte array of length 32 containing the raw bytes of the signature part.
-     * @throws IllegalArgumentException if the input cannot be represented as 32 bytes.
-     */
-    private static byte[] to32ByteArray(byte[] bytes) {
-        byte[] bytes32;
-        if (bytes.length < 32) {
-            bytes32 = new byte[32];
-            System.arraycopy(bytes, 0, bytes32, 32 - bytes.length, bytes.length);
-        } else if (bytes.length == 32) {
-            bytes32 = bytes;
-        } else if (bytes.length == 33 && bytes[0] == 0) {
-            bytes32 = new byte[32];
-            System.arraycopy(bytes, 1, bytes32, 0, 32);
-        } else {
-            throw new IllegalArgumentException("Not an ASN.1 DER ES256 signature part");
-        }
-        return bytes32;
     }
 
     /**

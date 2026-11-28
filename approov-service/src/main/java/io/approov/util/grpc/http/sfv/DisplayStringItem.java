@@ -1,4 +1,4 @@
-package io.approov.util.http.sfv;
+package io.approov.util.grpc.http.sfv;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;

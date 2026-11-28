@@ -534,15 +534,15 @@ public class ApproovServiceMiniSdkTest {
         ApproovDefaultMessageSigning.SignatureParametersFactory factory =
             new ApproovDefaultMessageSigning.SignatureParametersFactory() {
                 @Override
-                protected io.approov.util.sig.SignatureParameters buildSignatureParameters(
+                protected io.approov.util.grpc.sig.SignatureParameters buildSignatureParameters(
                         ApproovDefaultMessageSigning.ApproovGRPCComponentProvider provider,
                         ApproovRequestMutations changes) {
-                    io.approov.util.sig.SignatureParameters params = super.buildSignatureParameters(provider, changes);
+                    io.approov.util.grpc.sig.SignatureParameters params = super.buildSignatureParameters(provider, changes);
                     params.setAlg("unsupported-alg");
                     return params;
                 }
             }
-            .setBaseParameters(new io.approov.util.sig.SignatureParameters())
+            .setBaseParameters(new io.approov.util.grpc.sig.SignatureParameters())
             .setAddApproovTokenHeader(true);
         ApproovService.setServiceMutator(new ApproovDefaultMessageSigning().setDefaultFactory(factory));
 
@@ -555,13 +555,4 @@ public class ApproovServiceMiniSdkTest {
         }
     }
 
-    @Test
-    public void testDecodeASN1DERES256SignatureProducesRawForm() {
-        // a minimal valid ASN.1 DER ES256 signature: SEQ { INTEGER 0x01, INTEGER 0x02 }
-        byte[] der = new byte[] { 0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x02 };
-        byte[] raw = ApproovDefaultMessageSigning.decodeASN1DERES256Signature(der);
-        assertEquals(64, raw.length);
-        assertEquals(0x01, raw[31]);
-        assertEquals(0x02, raw[63]);
-    }
 }

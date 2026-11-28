@@ -1,4 +1,4 @@
-package io.approov.util.http.sfv;
+package io.approov.util.grpc.http.sfv;
 
 import java.util.Collections;
 import java.util.Map;

@@ -32,7 +32,6 @@ import io.grpc.DecompressorRegistry;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.NameResolver;
-import io.grpc.internal.GrpcUtil;
 import io.grpc.okhttp.OkHttpChannelBuilder;
 
 public class ApproovChannelBuilder extends ManagedChannelBuilder<ApproovChannelBuilder> {
@@ -54,7 +53,9 @@ public class ApproovChannelBuilder extends ManagedChannelBuilder<ApproovChannelB
     }
 
     public static ApproovChannelBuilder forAddress(String host, int port) {
-        return new ApproovChannelBuilder(GrpcUtil.authorityFromHostAndPort(host, port));
+        // an IPv6 literal is placed in brackets, so that the port can be told apart
+        String authorityHost = (host.indexOf(':') >= 0) && !host.startsWith("[") ? "[" + host + "]" : host;
+        return new ApproovChannelBuilder(authorityHost + ":" + port);
     }
 
     public static ApproovChannelBuilder forTarget(String target) {

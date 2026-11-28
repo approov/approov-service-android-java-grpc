@@ -1,4 +1,4 @@
-package io.approov.util.sig;
+package io.approov.util.grpc.sig;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -6,13 +6,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-import io.approov.util.http.sfv.Dictionary;
-import io.approov.util.http.sfv.InnerList;
-import io.approov.util.http.sfv.Item;
-import io.approov.util.http.sfv.ListElement;
-import io.approov.util.http.sfv.NumberItem;
-import io.approov.util.http.sfv.Parameters;
-import io.approov.util.http.sfv.StringItem;
+import io.approov.util.grpc.http.sfv.Dictionary;
+import io.approov.util.grpc.http.sfv.InnerList;
+import io.approov.util.grpc.http.sfv.Item;
+import io.approov.util.grpc.http.sfv.ListElement;
+import io.approov.util.grpc.http.sfv.NumberItem;
+import io.approov.util.grpc.http.sfv.Parameters;
+import io.approov.util.grpc.http.sfv.StringItem;
 
 /**
  * Carrier class for signature parameters.
