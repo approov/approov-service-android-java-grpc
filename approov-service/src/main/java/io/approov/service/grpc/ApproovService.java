@@ -19,7 +19,6 @@
 package io.approov.service.grpc;
 
 import android.content.Context;
-import android.util.Log;
 
 import com.criticalblue.approovsdk.Approov;
 
@@ -113,7 +112,7 @@ public class ApproovService {
 
         // once initialized with a valid config, ignore an empty config and do not forward it to the SDK
         if (isApproovEnabled() && config.isEmpty()) {
-            Log.d(TAG, "ApproovService already initialized with a valid config; ignoring empty configuration");
+            ApproovLog.d(TAG, "ApproovService already initialized with a valid config; ignoring empty configuration");
             return;
         }
 
@@ -121,18 +120,18 @@ public class ApproovService {
         // accepts it, so the current operating mode (protected or bypass) is kept on a failure
         if (!config.isEmpty()) {
             if (context == null) {
-                Log.e(TAG, "Approov initialization failed: null context");
+                ApproovLog.e(TAG, "Approov initialization failed: null context");
                 return;
             }
             try {
                 boolean sdkInitialized = Approov.initialize(context.getApplicationContext(), config, "auto", comment);
                 if (!sdkInitialized) {
                     // the SDK is already initialized with the same config, which is a success
-                    Log.d(TAG, "Approov SDK already initialized");
+                    ApproovLog.d(TAG, "Approov SDK already initialized");
                 }
             } catch (IllegalArgumentException | IllegalStateException e) {
                 // a malformed config or a different config: log it and keep the current state, as 3.5.3
-                Log.e(TAG, "Approov initialization failed: " + e.getMessage());
+                ApproovLog.e(TAG, "Approov initialization failed: " + e.getMessage());
                 return;
             }
             Approov.setUserProperty("approov-service-grpc/" + BuildConfig.APPROOV_SERVICE_VERSION);
@@ -217,7 +216,7 @@ public class ApproovService {
      */
     @Deprecated
     public static synchronized void setProceedOnNetworkFail(boolean proceed) {
-        Log.d(TAG, "setProceedOnNetworkFail (deprecated no-op) " + proceed);
+        ApproovLog.d(TAG, "setProceedOnNetworkFail (deprecated no-op) " + proceed);
     }
 
     /**
@@ -239,7 +238,7 @@ public class ApproovService {
      * @param mutator the mutator to install, or null to restore the default behavior
      */
     public static synchronized void setServiceMutator(ApproovServiceMutator mutator) {
-        Log.d(TAG, "setServiceMutator " + mutator);
+        ApproovLog.d(TAG, "setServiceMutator " + mutator);
         serviceMutator = (mutator == null) ? ApproovServiceMutator.DEFAULT : mutator;
     }
 
@@ -259,7 +258,7 @@ public class ApproovService {
      * @param header the header on which to place the Approov trace ID, or null to disable
      */
     public static synchronized void setApproovTraceIDHeader(String header) {
-        Log.d(TAG, "setApproovTraceIDHeader " + header);
+        ApproovLog.d(TAG, "setApproovTraceIDHeader " + header);
         approovTraceIDHeader = header;
     }
 
@@ -280,7 +279,7 @@ public class ApproovService {
      * @param shouldUse true to inject the fetch status when no token is available
      */
     public static synchronized void setUseApproovStatusIfNoToken(boolean shouldUse) {
-        Log.d(TAG, "setUseApproovStatusIfNoToken " + shouldUse);
+        ApproovLog.d(TAG, "setUseApproovStatusIfNoToken " + shouldUse);
         useApproovStatusIfNoToken = shouldUse;
     }
 
@@ -310,9 +309,9 @@ public class ApproovService {
         try {
             Pattern pattern = Pattern.compile(urlRegex);
             exclusionURLRegexs.put(urlRegex, pattern);
-            Log.d(TAG, "addExclusionURLRegex " + urlRegex);
+            ApproovLog.d(TAG, "addExclusionURLRegex " + urlRegex);
         } catch (PatternSyntaxException e) {
-            Log.e(TAG, "addExclusionURLRegex " + urlRegex + " rejected, exclusion NOT added: " + e.getMessage());
+            ApproovLog.e(TAG, "addExclusionURLRegex " + urlRegex + " rejected, exclusion NOT added: " + e.getMessage());
         }
     }
 
@@ -324,7 +323,7 @@ public class ApproovService {
     public static synchronized void removeExclusionURLRegex(String urlRegex) {
         if (urlRegex == null)
             return;
-        Log.d(TAG, "removeExclusionURLRegex " + urlRegex);
+        ApproovLog.d(TAG, "removeExclusionURLRegex " + urlRegex);
         exclusionURLRegexs.remove(urlRegex);
     }
 
@@ -335,6 +334,24 @@ public class ApproovService {
      */
     static synchronized Map<String, Pattern> getExclusionURLRegexs() {
         return new HashMap<>(exclusionURLRegexs);
+    }
+
+    /**
+     * Sets the logging level of the service layer. ERROR writes errors only, WARNING adds warnings, INFO
+     * (the default) adds information and DEBUG adds the debug lines, including the loggable token of each
+     * request whose claims include the device ID. OFF writes nothing. The level may be set at any time and
+     * is not reset by initialize. Debug logging enabled for the ApproovService tag, with
+     * "adb shell setprop log.tag.ApproovService DEBUG", raises any level but OFF to DEBUG without a rebuild.
+     * Note that the logging of the Approov SDK itself is not affected.
+     *
+     * @param level is the logging level to be used
+     * @throws IllegalArgumentException if the level is null
+     */
+    public static void setLoggingLevel(ApproovLogLevel level) {
+        if (level == null)
+            throw new IllegalArgumentException("setLoggingLevel: null level");
+        ApproovLog.setLevel(level);
+        ApproovLog.d(TAG, "setLoggingLevel " + level);
     }
 
     /**
@@ -354,7 +371,7 @@ public class ApproovService {
         }
         try {
             Approov.setDevKey(devKey);
-            Log.d(TAG, "setDevKey");
+            ApproovLog.d(TAG, "setDevKey");
         }
         catch (IllegalStateException e) {
             throw new ApproovException("IllegalState: " + e.getMessage());
@@ -378,13 +395,13 @@ public class ApproovService {
      */
     public static synchronized void addSubstitutionHeader(String header, String requiredPrefix) {
         if (initialized) {
-            Log.d(TAG, "addSubstitutionHeader " + header + ", " + requiredPrefix);
+            ApproovLog.d(TAG, "addSubstitutionHeader " + header + ", " + requiredPrefix);
             if (requiredPrefix == null)
                 substitutionHeaders.put(header, "");
             else
                 substitutionHeaders.put(header, requiredPrefix);
         } else {
-            Log.e(TAG, "addSubstitutionHeader ignored: service layer not initialized (header " + header + ")");
+            ApproovLog.e(TAG, "addSubstitutionHeader ignored: service layer not initialized (header " + header + ")");
         }
     }
 
@@ -394,7 +411,7 @@ public class ApproovService {
      * @param header is the header to be removed for substitution
      */
     public static synchronized void removeSubstitutionHeader(String header) {
-        Log.d(TAG, "removeSubstitutionHeader " + header);
+        ApproovLog.d(TAG, "removeSubstitutionHeader " + header);
         substitutionHeaders.remove(header);
     }
 
@@ -417,7 +434,7 @@ public class ApproovService {
      */
     @Deprecated
     public static synchronized void prefetch() {
-        Log.i(TAG, "prefetch is obsolete and does nothing");
+        ApproovLog.i(TAG, "prefetch is obsolete and does nothing");
     }
 
     /**
@@ -439,7 +456,7 @@ public class ApproovService {
         Approov.TokenFetchResult approovResults;
         try {
             approovResults = Approov.fetchSecureStringAndWait("precheck-dummy-key", null);
-            Log.d(TAG, "precheck: " + approovResults.getStatus().toString());
+            ApproovLog.d(TAG, "precheck: " + approovResults.getStatus().toString());
         }
         catch (IllegalStateException e) {
             throw new ApproovException("IllegalState: " + e.getMessage());
@@ -460,7 +477,7 @@ public class ApproovService {
      * @param prefix is any prefix String for the Approov token header
      */
     public static synchronized void setApproovHeader(String header, String prefix) {
-        Log.d(TAG, "setApproovHeader " + header + ", " + prefix);
+        ApproovLog.d(TAG, "setApproovHeader " + header + ", " + prefix);
         approovTokenHeader = header;
         // A null prefix is equivalent to no prefix (empty string). Storing null here would later
         // concatenate the literal string "null" in front of the token in addApproov, producing a
@@ -496,7 +513,7 @@ public class ApproovService {
      * @param header is the header to use for Approov token binding
      */
     public static synchronized void setBindingHeader(String header) {
-        Log.d(TAG, "setBindingHeader " + header);
+        ApproovLog.d(TAG, "setBindingHeader " + header);
         bindingHeader = header;
     }
 
@@ -523,7 +540,7 @@ public class ApproovService {
         }
         try {
             String deviceID = Approov.getDeviceID();
-            Log.d(TAG, "getDeviceID: " + deviceID);
+            ApproovLog.d(TAG, "getDeviceID: " + deviceID);
             return deviceID;
         }
         catch (IllegalStateException e) {
@@ -547,7 +564,7 @@ public class ApproovService {
         }
         try {
             Approov.setDataHashInToken(data);
-            Log.d(TAG, "setDataHashInToken");
+            ApproovLog.d(TAG, "setDataHashInToken");
         }
         catch (IllegalStateException e) {
             throw new ApproovException("IllegalState: " + e.getMessage());
@@ -578,7 +595,7 @@ public class ApproovService {
         Approov.TokenFetchResult approovResults;
         try {
             approovResults = Approov.fetchApproovTokenAndWait(url);
-            Log.d(TAG, "fetchToken: " + approovResults.getStatus().toString());
+            ApproovLog.d(TAG, "fetchToken: " + approovResults.getStatus().toString());
         }
         catch (IllegalStateException e) {
             throw new ApproovException("IllegalState: " + e.getMessage());
@@ -630,10 +647,10 @@ public class ApproovService {
      */
     public static String getAccountMessageSignature(String message) {
         if (!isApproovEnabled()) {
-            Log.e(TAG, "getAccountMessageSignature: SDK not initialized");
+            ApproovLog.e(TAG, "getAccountMessageSignature: SDK not initialized");
             return null;
         }
-        Log.d(TAG, "getAccountMessageSignature");
+        ApproovLog.d(TAG, "getAccountMessageSignature");
         return Approov.getMessageSignature(message);
     }
 
@@ -648,10 +665,10 @@ public class ApproovService {
      */
     public static String getInstallMessageSignature(String message) {
         if (!isApproovEnabled()) {
-            Log.e(TAG, "getInstallMessageSignature: SDK not initialized");
+            ApproovLog.e(TAG, "getInstallMessageSignature: SDK not initialized");
             return null;
         }
-        Log.d(TAG, "getInstallMessageSignature");
+        ApproovLog.d(TAG, "getInstallMessageSignature");
         return Approov.getInstallMessageSignature(message);
     }
 
@@ -684,7 +701,7 @@ public class ApproovService {
         Approov.TokenFetchResult approovResults;
         try {
             approovResults = Approov.fetchSecureStringAndWait(key, newDef);
-            Log.d(TAG, "fetchSecureString " + type + ": " + key + ", " + approovResults.getStatus().toString());
+            ApproovLog.d(TAG, "fetchSecureString " + type + ": " + key + ", " + approovResults.getStatus().toString());
         }
         catch (IllegalStateException e) {
             throw new ApproovException("IllegalState: " + e.getMessage());
@@ -718,7 +735,7 @@ public class ApproovService {
         Approov.TokenFetchResult approovResults;
         try {
             approovResults = Approov.fetchCustomJWTAndWait(payload);
-            Log.d(TAG, "fetchCustomJWT: " + approovResults.getStatus().toString());
+            ApproovLog.d(TAG, "fetchCustomJWT: " + approovResults.getStatus().toString());
         }
         catch (IllegalStateException e) {
             throw new ApproovException("IllegalState: " + e.getMessage());
@@ -780,7 +797,7 @@ public class ApproovService {
 
         // Exclusion check: an excluded request is forwarded without any mutation.
         if (!mutator.handleInterceptorShouldProcessRequest(request)) {
-            Log.i(TAG, "Excluded, forwarding unmodified: " + host);
+            ApproovLog.i(TAG, "Excluded, forwarding unmodified: " + host);
             return;
         }
 
@@ -797,8 +814,10 @@ public class ApproovService {
 
         // provide information about the obtained token or error (note "approov token -check" can
         // be used to check the validity of the token and if you use token annotations they
-        // will appear here to determine why a request is being rejected)
-        Log.i(TAG, "Token for " + host + ": " + approovResults.getLoggableToken());
+        // will appear here to determine why a request is being rejected), only at debug level as
+        // the loggable token carries the device ID
+        if (ApproovLog.isDebugEnabled())
+            ApproovLog.d(TAG, "Token for " + host + ": " + approovResults.getLoggableToken());
 
         // route the token fetch status through the active service mutator. If it returns false the
         // request is forwarded without a token (e.g. unprotected/unknown URL); a failure throws. An
@@ -844,7 +863,7 @@ public class ApproovService {
             String value = headers.get(key);
             if ((value != null) && value.startsWith(prefix) && (value.length() > prefix.length())) {
                 approovResults = Approov.fetchSecureStringAndWait(value.substring(prefix.length()), null);
-                Log.d(TAG, "Substituting header: " + header + ", " + approovResults.getStatus().toString());
+                ApproovLog.d(TAG, "Substituting header: " + header + ", " + approovResults.getStatus().toString());
                 if (mutator.handleInterceptorHeaderSubstitutionResult(approovResults, header)) {
                     String secureString = approovResults.getSecureString();
                     // if the secure string is empty then the original placeholder stays in place
@@ -910,13 +929,13 @@ public class ApproovService {
      */
     public static String getLastARC() {
         if (!isApproovEnabled()) {
-            Log.i(TAG, "ApproovService: ARC code unavailable (SDK not initialized)");
+            ApproovLog.i(TAG, "ApproovService: ARC code unavailable (SDK not initialized)");
             return "";
         }
         // Get the dynamic pins from Approov
         Map<String, List<String>> approovPins = Approov.getPins("public-key-sha256");
         if (approovPins == null || approovPins.isEmpty()) {
-            Log.e(TAG, "ApproovService: no host pinning information available");
+            ApproovLog.e(TAG, "ApproovService: no host pinning information available");
             return "";
         }
         // The approovPins contains a map of hostnames to pin strings. Skip '*' and use another hostname if available.
@@ -936,14 +955,14 @@ public class ApproovService {
                         return arc;
                     }
                 }
-                Log.i(TAG, "ApproovService: ARC code unavailable");
+                ApproovLog.i(TAG, "ApproovService: ARC code unavailable");
                 return "";
             } catch (Exception e) {
-                Log.e(TAG, "ApproovService: error fetching ARC", e);
+                ApproovLog.e(TAG, "ApproovService: error fetching ARC", e);
                 return "";
             }
         } else {
-            Log.i(TAG, "ApproovService: ARC code unavailable");
+            ApproovLog.i(TAG, "ApproovService: ARC code unavailable");
             return "";
         }
     }
@@ -965,12 +984,12 @@ public class ApproovService {
         }
         try {
             Approov.setInstallAttrsInToken(attrs);
-            Log.d(TAG, "setInstallAttrsInToken");
+            ApproovLog.d(TAG, "setInstallAttrsInToken");
         } catch (IllegalArgumentException e) {
-            Log.e(TAG, "setInstallAttrsInToken failed with IllegalArgument: " + e.getMessage());
+            ApproovLog.e(TAG, "setInstallAttrsInToken failed with IllegalArgument: " + e.getMessage());
             throw new ApproovException("setInstallAttrsInToken: " + e.getMessage());
         } catch (IllegalStateException e) {
-            Log.e(TAG, "setInstallAttrsInToken failed with IllegalState: " + e.getMessage());
+            ApproovLog.e(TAG, "setInstallAttrsInToken failed with IllegalState: " + e.getMessage());
             throw new ApproovException("setInstallAttrsInToken: " + e.getMessage());
         }
     }

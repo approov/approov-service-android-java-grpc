@@ -18,7 +18,6 @@
 package io.approov.service.grpc;
 
 import android.util.Base64;
-import android.util.Log;
 
 import java.security.GeneralSecurityException;
 import java.nio.charset.StandardCharsets;
@@ -194,7 +193,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         try {
             message = baseBuilder.createSignatureBase();
         } catch (RuntimeException e) {
-            Log.e(TAG, "failed to create signature base, skipping signing: " + e.getMessage());
+            ApproovLog.e(TAG, "failed to create signature base, skipping signing: " + e.getMessage());
             return request;
         }
         // WARNING never log the message as it contains an Approov token which provides access to your API.
@@ -209,19 +208,19 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
                 // value that cannot be base64-decoded) we proceed unsigned and log at error level.
                 String base64 = ApproovService.getInstallMessageSignature(message);
                 if (base64 == null || base64.isEmpty()) {
-                    Log.e(TAG, "install message signature unavailable, skipping signing");
+                    ApproovLog.e(TAG, "install message signature unavailable, skipping signing");
                     return request;
                 }
                 byte[] derSignature = decodeBase64(base64);
                 if (derSignature == null) {
-                    Log.e(TAG, "failed to base64-decode install signature, skipping signing");
+                    ApproovLog.e(TAG, "failed to base64-decode install signature, skipping signing");
                     return request;
                 }
                 // Decode the signature from ASN.1 DER format. A malformed signature is also fail-open.
                 try {
                     signature = es256DerToRaw(derSignature);
                 } catch (IllegalArgumentException e) {
-                    Log.e(TAG, "failed to decode ASN.1 DER install signature, skipping signing: " + e.getMessage());
+                    ApproovLog.e(TAG, "failed to decode ASN.1 DER install signature, skipping signing: " + e.getMessage());
                     return request;
                 }
                 break;
@@ -232,12 +231,12 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
                 // no mksid yet, or a value that cannot be base64-decoded) we proceed unsigned and log.
                 String base64 = ApproovService.getAccountMessageSignature(message);
                 if (base64 == null || base64.isEmpty()) {
-                    Log.e(TAG, "account message signature unavailable, skipping signing");
+                    ApproovLog.e(TAG, "account message signature unavailable, skipping signing");
                     return request;
                 }
                 signature = decodeBase64(base64);
                 if (signature == null) {
-                    Log.e(TAG, "failed to base64-decode account signature, skipping signing");
+                    ApproovLog.e(TAG, "failed to base64-decode account signature, skipping signing");
                     return request;
                 }
                 break;
@@ -269,7 +268,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
                         DIGEST_SHA256, ByteSequenceItem.valueOf(digest))).serialize();
                 replaceMetadata(headers, "Signature-Base-Digest", digestHeader);
             } catch (NoSuchAlgorithmException e) {
-                Log.d(TAG, "Failed to get digest algorithm - no debug entry " + e);
+                ApproovLog.d(TAG, "Failed to get digest algorithm - no debug entry " + e);
             }
         }
 

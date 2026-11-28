@@ -18,7 +18,6 @@
 
 package io.approov.service.grpc;
 
-import android.util.Log;
 
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
@@ -84,14 +83,14 @@ final class ApproovPinningHostnameVerifier implements HostnameVerifier {
                         return true;
                 }
                 else
-                    Log.e(TAG, "Certificate not X.509");
+                    ApproovLog.e(TAG, "Certificate not X.509");
             }
 
             // the connection is rejected
-            Log.w(TAG, "Pinning rejection for " + hostname);
+            ApproovLog.w(TAG, "Pinning rejection for " + hostname);
             return false;
         } catch (SSLException e) {
-            Log.e(TAG, "Delegate Exception");
+            ApproovLog.e(TAG, "Delegate Exception");
             throw new RuntimeException(e);
         }
         return false;
