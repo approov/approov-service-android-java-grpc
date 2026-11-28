@@ -96,7 +96,7 @@ public class ApproovServiceMiniSdkTest {
 
         // a different config is forwarded to the SDK, which throws IllegalStateException; the exception
         // reaches the caller and the service layer keeps the original config
-        String differentConfig = "#cb-other#mAxOF0ekJUOC36J5XWmVmVipOcUoEdMjhPSp2FVtyTo=";
+        String differentConfig = "#other-account#mAxOF0ekJUOC36J5XWmVmVipOcUoEdMjhPSp2FVtyTo=";
         assertThrows(IllegalStateException.class, () -> ApproovService.initialize(context, differentConfig));
         assertTrue(ApproovService.isInitialized());
         assertTrue(ApproovService.isApproovEnabled());

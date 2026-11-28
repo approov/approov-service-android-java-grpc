@@ -151,7 +151,7 @@ jobs:
       # 5. Build and run tests
       #    Gradle is invoked from inside the checked-out service directory.
       #    The mini-sdk is already available via the sibling path wired into
-      #    settings.gradle — no extra configuration needed here.
+      #    settings.gradle, so no extra configuration is needed here.
       # -----------------------------------------------------------------------
       - name: Build AAR
         working-directory: approov-service-android-java-grpc
