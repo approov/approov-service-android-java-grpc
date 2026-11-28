@@ -419,6 +419,22 @@ public class ApproovServiceMiniSdkTest {
     }
 
     @Test
+    public void testDefaultSigningCoversAuthorizationMetadata() throws Exception {
+        initializeWithProtectedHost();
+        ApproovService.setServiceMutator(new ApproovDefaultMessageSigning()
+            .setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()));
+
+        // gRPC metadata keys are lowercase, and the signature covers the header by its lowercase name
+        Metadata headers = new Metadata();
+        headers.put(Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER), "Bearer oauth-token");
+        ApproovService.addApproov(targetHost, "/pkg.Service/Method", headers);
+
+        String sigInput = headers.get(Metadata.Key.of("Signature-Input", Metadata.ASCII_STRING_MARSHALLER));
+        assertNotNull(sigInput);
+        assertTrue(sigInput, sigInput.contains("\"authorization\""));
+    }
+
+    @Test
     public void testAccountMessageSigningAddsSignatureHeaders() throws Exception {
         initializeWithProtectedHost();
         ApproovDefaultMessageSigning.SignatureParametersFactory factory =
