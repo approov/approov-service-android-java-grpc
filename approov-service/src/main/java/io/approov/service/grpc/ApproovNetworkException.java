@@ -17,9 +17,13 @@
 
 package io.approov.service.grpc;
 
+import com.criticalblue.approovsdk.Approov;
+
 // ApproovNetworkException indicates an exception caused by networking conditions which is likely to be
-// temporary so a user initiated retry should be performed
-public class ApproovNetworkException extends ApproovException {
+// temporary so a user initiated retry should be performed. Deprecated: catch ApproovFetchStatusException
+// instead, this subclass is kept so that existing handlers continue to work
+@Deprecated
+public class ApproovNetworkException extends ApproovFetchStatusException {
 
     /**
      * Constructs an Approov networking exception.
@@ -27,6 +31,16 @@ public class ApproovNetworkException extends ApproovException {
      * @param message is the basic information about the exception cause
      */
     public ApproovNetworkException(String message) {
-        super(message);
+        super(null, message);
+    }
+
+    /**
+     * Constructs an Approov networking exception with the fetch status that caused it.
+     *
+     * @param status is the fetch status that caused the exception
+     * @param message is the basic information about the exception cause
+     */
+    public ApproovNetworkException(Approov.TokenFetchStatus status, String message) {
+        super(status, message);
     }
 }

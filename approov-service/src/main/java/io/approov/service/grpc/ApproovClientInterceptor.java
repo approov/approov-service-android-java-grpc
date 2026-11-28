@@ -34,13 +34,17 @@ public class ApproovClientInterceptor implements ClientInterceptor {
     /** Host for which to fetch Approov tokens */
     private final String host;
 
+    /** Port of the channel, or -1 if the authority names none */
+    private final int port;
+
     /**
      * Constructs a new interceptor that adds Approov tokens.
      *
-     * @param host is the host for which to fetch the Approov token
+     * @param authority is the channel authority, such as "host:port"
      */
-    private ApproovClientInterceptor(String host) {
-        this.host = host;
+    private ApproovClientInterceptor(URI authority) {
+        this.host = authority.getHost();
+        this.port = authority.getPort();
     }
 
     /**
@@ -49,19 +53,19 @@ public class ApproovClientInterceptor implements ClientInterceptor {
      * @param channel is the channel for which to fetch the Approov token
      */
     public ApproovClientInterceptor(Channel channel) {
-        this(hostOf(channel.authority()));
+        this(parseAuthority(channel.authority()));
     }
 
     /**
-     * Gets the host part of a channel authority, as a URI with this authority gives it.
+     * Parses a channel authority, as a URI with this authority gives its host and port.
      *
      * @param authority is the channel authority, such as "host:port"
-     * @return the host part of the authority
+     * @return the URI with the authority
      * @throws IllegalArgumentException if the authority is not valid
      */
-    static String hostOf(String authority) {
+    static URI parseAuthority(String authority) {
         try {
-            return new URI(null, authority, null, null, null).getHost();
+            return new URI(null, authority, null, null, null);
         } catch (URISyntaxException e) {
             throw new IllegalArgumentException("Invalid authority: " + authority, e);
         }
@@ -96,7 +100,7 @@ public class ApproovClientInterceptor implements ClientInterceptor {
         @Override
         public void start(Listener<RespT> responseListener, Metadata headers) {
             try {
-                ApproovService.addApproov(host, path, headers);
+                ApproovService.addApproov(host, port, path, headers);
                 super.start(responseListener, headers);
             } catch (Exception e) {
                 super.cancel(null, e);

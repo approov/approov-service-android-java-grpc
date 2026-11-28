@@ -15,6 +15,7 @@
 // ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH
 // THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+
 package io.approov.service.grpc;
 
 import com.criticalblue.approovsdk.Approov;
@@ -25,199 +26,289 @@ import java.util.regex.Pattern;
 import io.grpc.Metadata;
 
 /**
- * ApproovServiceMutator provides an interface for modifying the behavior of
- * the ApproovService class by overriding the default implementations of the
- * defined callbacks. Opportunities to modify behavior are offered at key
- * points in the service and attestation flows.
- *
- * The interface provides default implementations for all methods, so
- * implementing classes can choose to override only the methods they are
- * interested in. The default implementations provide standard fail-closed
- * behavior that is suitable for most use cases.
- *
- * This is the gRPC form of the mutator: gRPC requests carry no URL query string
- * or accessible body at the interceptor layer, so it omits query-parameter
- * substitution and operates on the request hostname, the (optional) RPC path,
- * and the gRPC {@link io.grpc.Metadata} headers.
+ * ApproovServiceMutator provides an interface for modifying the behavior of the ApproovService class by
+ * overriding the default implementations of the defined callbacks. Opportunities to modify behavior are
+ * offered at key points in the service and attestation flows. All the methods have default
+ * implementations, so an implementing class need only override the methods it is interested in.
+ * <p>
+ * Two standard mutators are provided. CLOSE_FAILURE, whose decisions are also the interface defaults,
+ * aborts a call on a token fetch failure other than NO_APPROOV_SERVICE. ALWAYS_PROCEED never aborts a
+ * call, sending it with an empty token header (or the token fetch status, see
+ * ApproovService.setUseApproovStatusIfNoToken) and leaving the backend to decide. DEFAULT is the mutator
+ * in force until the app installs its own, which is CLOSE_FAILURE. Under both standard mutators a secure
+ * string that cannot be obtained never aborts a call, and the placeholder is replaced by the fetch status.
+ * Message signing is itself a mutator, ApproovDefaultMessageSigning.
+ * <p>
+ * This is the gRPC form of the mutator: a gRPC call carries no URL query string or accessible body at the
+ * interceptor, so it has no query parameter substitution and works on the host, the RPC path and the
+ * gRPC {@link io.grpc.Metadata} headers. A RuntimeException a hook throws is converted to an
+ * ApproovException naming the hook, with the original as its cause, so that it fails the call instead of
+ * the app.
  */
 public interface ApproovServiceMutator {
     /**
-     * Default mutator that provides standard fail-closed behavior with no changes.
+     * Decisions that abort a call on a token fetch failure, which are also the interface defaults. A call
+     * proceeds on SUCCESS and NO_APPROOV_SERVICE, UNKNOWN_URL and UNPROTECTED_URL get no Approov header, and
+     * every other token fetch status throws an ApproovException subclass. A secure string is substituted on
+     * SUCCESS, while any other secure string status is written in place of the placeholder and the call
+     * proceeds.
      */
-    ApproovServiceMutator DEFAULT = new ApproovServiceMutator() {
+    ApproovServiceMutator CLOSE_FAILURE = new ApproovServiceMutator() {
         @Override
         public String toString() {
-            return "ApproovServiceMutator.DEFAULT";
+            return "ApproovServiceMutator.CLOSE_FAILURE";
         }
     };
 
     /**
-     * ApproovRequest stores information about a gRPC request being processed for Approov.
-     * gRPC requests carry only a target hostname, an (optional) RPC path of the form
-     * "/package.Service/Method" and the request {@link io.grpc.Metadata} headers. The
-     * headers are mutated in place by the interceptor.
+     * Decisions that never abort a call. Every token fetch status except UNKNOWN_URL and UNPROTECTED_URL
+     * proceeds with the token header (holding the token on SUCCESS, otherwise an empty token or the status)
+     * and any trace header, and a secure string is only substituted on SUCCESS, any other status being
+     * written in place of the placeholder.
+     */
+    ApproovServiceMutator ALWAYS_PROCEED = new ApproovServiceMutator() {
+        @Override
+        public String toString() {
+            return "ApproovServiceMutator.ALWAYS_PROCEED";
+        }
+
+        @Override
+        public boolean handleInterceptorFetchTokenResult(Approov.TokenFetchResult approovResults, String url) {
+            switch (approovResults.getStatus()) {
+                case UNKNOWN_URL:
+                case UNPROTECTED_URL:
+                    // continue without any headers for unprotected URLs
+                    return false;
+                default:
+                    // SUCCESS adds the token, while any failure proceeds with an empty token header or the
+                    // status in it
+                    return true;
+            }
+        }
+    };
+
+    /**
+     * The decisions in force until the app installs its own mutator, which are reinstated by
+     * ApproovService.setServiceMutator(null). This is CLOSE_FAILURE, and an app that wants a fixed
+     * behavior should name CLOSE_FAILURE or ALWAYS_PROCEED explicitly.
+     */
+    ApproovServiceMutator DEFAULT = CLOSE_FAILURE;
+
+    /**
+     * ApproovRequest stores information about a gRPC call being processed for Approov. A gRPC call carries
+     * only a target host, the port of the channel, an (optional) RPC path of the form
+     * "/package.Service/Method" and the call {@link io.grpc.Metadata} headers. The headers are changed in
+     * place by the interceptor.
      */
     final class ApproovRequest {
         private final String hostname;
+        private final int port;
         private final String path;
         private final Metadata headers;
 
         /**
-         * Constructs an ApproovRequest.
+         * Constructs a request with no known port.
          *
-         * @param hostname the target hostname
-         * @param path the RPC path ("/package.Service/Method") or null if unavailable
-         * @param headers the gRPC metadata headers (mutated in place)
+         * @param hostname the target host of the call
+         * @param path the RPC path ("/package.Service/Method"), or null if not available
+         * @param headers the call metadata headers, changed in place
          */
         public ApproovRequest(String hostname, String path, Metadata headers) {
+            this(hostname, -1, path, headers);
+        }
+
+        /**
+         * Constructs a request.
+         *
+         * @param hostname the target host of the call
+         * @param port the port of the channel, or -1 if not known
+         * @param path the RPC path ("/package.Service/Method"), or null if not available
+         * @param headers the call metadata headers, changed in place
+         */
+        public ApproovRequest(String hostname, int port, String path, Metadata headers) {
             this.hostname = hostname;
+            this.port = port;
             this.path = path;
             this.headers = headers;
         }
 
+        /**
+         * Gets the target host of the call.
+         *
+         * @return the host
+         */
         public String getHostname() {
             return hostname;
         }
 
+        /**
+         * Gets the port of the channel.
+         *
+         * @return the port, or -1 if not known
+         */
+        public int getPort() {
+            return port;
+        }
+
+        /**
+         * Gets the RPC path of the call.
+         *
+         * @return the RPC path, or null if not available
+         */
         public String getPath() {
             return path;
         }
 
+        /**
+         * Gets the metadata headers of the call, which are changed in place.
+         *
+         * @return the metadata headers
+         */
         public Metadata getHeaders() {
             return headers;
         }
     }
 
     /**
-     * Decides how to handle the token fetch result from an
-     * ApproovService.precheck() operation.
+     * Determines if a token fetch status is a network failure, meaning that the attestation could not be
+     * performed because of the network rather than because of the app or device. These are NO_NETWORK,
+     * POOR_NETWORK and MITM_DETECTED, which reports a fundamental TLS trust failure to the Approov cloud or
+     * a captive portal.
      *
-     * @param approovResults the TokenFetchResult obtained by ApproovService.precheck()
-     * @throws ApproovException The implementation can either return, taking no
-     *                          action, or throw an ApproovException encoding the cause of the failure.
+     * @param status is the token fetch status to classify
+     * @return true if the status is a network failure, false otherwise
      */
-    default void handlePrecheckResult(Approov.TokenFetchResult approovResults) throws ApproovException {
-        Approov.TokenFetchStatus status = approovResults.getStatus();
+    static boolean isNetworkFailure(Approov.TokenFetchStatus status) {
         switch (status) {
-            case REJECTED:
-                throw new ApproovRejectionException(
-                        "precheck: " + status + ": " + approovResults.getARC() + " " + approovResults.getRejectionReasons(),
-                        approovResults.getARC(), approovResults.getRejectionReasons());
             case NO_NETWORK:
             case POOR_NETWORK:
             case MITM_DETECTED:
-                throw new ApproovNetworkException("precheck: " + status);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Decides how to handle the token fetch result from an ApproovService.precheck() operation.
+     *
+     * @param approovResults is the TokenFetchResult obtained by ApproovService.precheck()
+     * @throws ApproovException if the result is a failure, as the implementation may either return taking
+     * no action or throw an ApproovException encoding the cause of the failure
+     */
+    @SuppressWarnings("deprecation")
+    default void handlePrecheckResult(Approov.TokenFetchResult approovResults) throws ApproovException {
+        Approov.TokenFetchStatus status = approovResults.getStatus();
+        String arc = approovResults.getARC();
+        String rejectionReasons = approovResults.getRejectionReasons();
+        if (isNetworkFailure(status))
+            throw new ApproovNetworkException(status, "precheck: " + status.toString());
+        switch (status) {
+            case REJECTED:
+                throw new ApproovRejectionException("precheck: " + status + ": " + arc + " " + rejectionReasons,
+                        arc, rejectionReasons);
             case SUCCESS:
             case UNKNOWN_KEY:
                 break;
             default:
-                throw new ApproovException("precheck: " + status);
+                throw new ApproovFetchStatusException(status, "precheck: " + status.toString());
         }
     }
 
     /**
-     * Decides how to handle the token fetch result from an
-     * ApproovService.fetchToken() operation.
+     * Decides how to handle the token fetch result from an ApproovService.fetchToken() operation.
      *
-     * @param approovResults the TokenFetchResult obtained by ApproovService.fetchToken()
-     * @throws ApproovException The implementation can either return, taking no
-     *                          action, or throw an ApproovException encoding the cause of the failure.
+     * @param approovResults is the TokenFetchResult obtained by ApproovService.fetchToken()
+     * @throws ApproovException if the result is a failure, as the implementation may either return taking
+     * no action or throw an ApproovException encoding the cause of the failure
      */
+    @SuppressWarnings("deprecation")
     default void handleFetchTokenResult(Approov.TokenFetchResult approovResults) throws ApproovException {
         Approov.TokenFetchStatus status = approovResults.getStatus();
+        if (isNetworkFailure(status))
+            throw new ApproovNetworkException(status, "fetchToken: " + status.toString());
         switch (status) {
             case SUCCESS:
                 break;
-            case NO_NETWORK:
-            case POOR_NETWORK:
-            case MITM_DETECTED:
-                throw new ApproovNetworkException("fetchToken: " + status);
             default:
-                throw new ApproovException("fetchToken: " + status);
+                throw new ApproovFetchStatusException(status, "fetchToken: " + status.toString());
         }
     }
 
     /**
-     * Decides how to handle the token fetch result from an
-     * ApproovService.fetchSecureString() operation.
+     * Decides how to handle the token fetch result from an ApproovService.fetchSecureString() operation.
      *
-     * @param approovResults the TokenFetchResult obtained by ApproovService.fetchSecureString()
-     * @param operation      the operation type ("lookup" or "definition")
-     * @param key            the secure string key
-     * @throws ApproovException The implementation can either return, taking no
-     *                          action, or throw an ApproovException encoding the cause of the failure.
+     * @param approovResults is the TokenFetchResult obtained by ApproovService.fetchSecureString()
+     * @param operation is the operation type, "lookup" if an existing value was requested or "definition"
+     * if a new value was being set
+     * @param key is the secure string key
+     * @throws ApproovException if the result is a failure, as the implementation may either return taking
+     * no action or throw an ApproovException encoding the cause of the failure
      */
+    @SuppressWarnings("deprecation")
     default void handleFetchSecureStringResult(Approov.TokenFetchResult approovResults, String operation, String key)
             throws ApproovException {
         Approov.TokenFetchStatus status = approovResults.getStatus();
+        String arc = approovResults.getARC();
+        String rejectionReasons = approovResults.getRejectionReasons();
+        if (isNetworkFailure(status))
+            throw new ApproovNetworkException(status,
+                    "fetchSecureString " + operation + " for " + key + ": " + status.toString());
         switch (status) {
             case REJECTED:
                 throw new ApproovRejectionException("fetchSecureString " + operation + " for " + key + ": "
-                        + status + ": " + approovResults.getARC() + " " + approovResults.getRejectionReasons(),
-                        approovResults.getARC(), approovResults.getRejectionReasons());
-            case NO_NETWORK:
-            case POOR_NETWORK:
-            case MITM_DETECTED:
-                throw new ApproovNetworkException(
-                        "fetchSecureString " + operation + " for " + key + ": " + status);
+                        + status + ": " + arc + " " + rejectionReasons, arc, rejectionReasons);
             case SUCCESS:
             case UNKNOWN_KEY:
                 break;
             default:
-                throw new ApproovException(
-                        "fetchSecureString " + operation + " for " + key + ": " + status);
+                throw new ApproovFetchStatusException(status,
+                        "fetchSecureString " + operation + " for " + key + ": " + status.toString());
         }
     }
 
     /**
-     * Decides how to handle the token fetch result from an
-     * ApproovService.fetchCustomJWT() operation.
+     * Decides how to handle the token fetch result from an ApproovService.fetchCustomJWT() operation.
      *
-     * @param approovResults the TokenFetchResult obtained by ApproovService.fetchCustomJWT()
-     * @throws ApproovException The implementation can either return, taking no
-     *                          action, or throw an ApproovException encoding the cause of the failure.
+     * @param approovResults is the TokenFetchResult obtained by ApproovService.fetchCustomJWT()
+     * @throws ApproovException if the result is a failure, as the implementation may either return taking
+     * no action or throw an ApproovException encoding the cause of the failure
      */
+    @SuppressWarnings("deprecation")
     default void handleFetchCustomJWTResult(Approov.TokenFetchResult approovResults) throws ApproovException {
         Approov.TokenFetchStatus status = approovResults.getStatus();
+        String arc = approovResults.getARC();
+        String rejectionReasons = approovResults.getRejectionReasons();
+        if (isNetworkFailure(status))
+            throw new ApproovNetworkException(status, "fetchCustomJWT: " + status.toString());
         switch (status) {
             case REJECTED:
-                throw new ApproovRejectionException(
-                        "fetchCustomJWT: " + status + ": " + approovResults.getARC() + " "
-                                + approovResults.getRejectionReasons(),
-                        approovResults.getARC(), approovResults.getRejectionReasons());
-            case NO_NETWORK:
-            case POOR_NETWORK:
-            case MITM_DETECTED:
-                throw new ApproovNetworkException("fetchCustomJWT: " + status);
+                throw new ApproovRejectionException("fetchCustomJWT: " + status + ": " + arc + " " + rejectionReasons,
+                        arc, rejectionReasons);
             case SUCCESS:
                 break;
             default:
-                throw new ApproovException("fetchCustomJWT: " + status);
+                throw new ApproovFetchStatusException(status, "fetchCustomJWT: " + status.toString());
         }
     }
 
     /**
-     * Decides whether a request should be processed in the interceptor or not.
-     * Called at the start of the ApproovService interceptor processing. The default
-     * implementation matches the request against the configured exclusion URL regexes.
+     * Decides whether a call should be processed in the interceptor or not. This is called at the start of
+     * the interceptor processing. The default sends a call unchanged if "https://" + host + path matches
+     * one of the exclusion URL regexs (see ApproovService.addExclusionURLRegex).
      *
-     * gRPC has no natural request URL at the interceptor layer, so exclusion regexes are
-     * matched against a reconstructed URL string: if a path is present this is
-     * "https://&lt;hostname&gt;&lt;path&gt;", otherwise the bare hostname is used.
-     *
-     * @param request the request being processed
-     * @return true if the request should be processed by the Approov interceptor,
-     *         false if it should be issued unchanged
-     * @throws ApproovException The implementation can either return as described
-     *                          above or throw an ApproovException encoding the cause of the failure
+     * @param request is the call being processed
+     * @return true if the call should be processed by the Approov interceptor, false if it should be sent
+     * unchanged
+     * @throws ApproovException if an overriding implementation aborts the call
      */
     default boolean handleInterceptorShouldProcessRequest(ApproovRequest request) throws ApproovException {
         if (request == null)
-            throw new ApproovException(
-                    "handleInterceptorShouldProcessRequest method was passed a request that is null!");
+            throw ApproovService.standardDecision(new ApproovException(
+                    "handleInterceptorShouldProcessRequest: null request"));
         String urlString;
         String path = request.getPath();
-        if (path != null && !path.isEmpty()) {
+        if ((path != null) && !path.isEmpty()) {
             urlString = "https://" + request.getHostname() + path;
         } else {
             urlString = request.getHostname();
@@ -232,96 +323,94 @@ public interface ApproovServiceMutator {
     }
 
     /**
-     * Decides how to handle the token fetch result from a call to
-     * Approov.fetchApproovTokenAndWait() from within the interceptor.
+     * Decides how to handle the token fetch result from a call to Approov.fetchApproovTokenAndWait() from
+     * within the interceptor. The default proceeds on SUCCESS, adding the token header, and on
+     * NO_APPROOV_SERVICE, with an empty token header (or the status, see setUseApproovStatusIfNoToken).
+     * UNKNOWN_URL and UNPROTECTED_URL proceed with no Approov headers. The network failures (see
+     * isNetworkFailure) throw ApproovNetworkException, unless the status is used in the token header, in
+     * which case they proceed with it, and every other status throws ApproovFetchStatusException.
+     * <p>
+     * The result decides the Approov headers and the processed request hook, never the secure strings,
+     * which are only substituted for SUCCESS and UNPROTECTED_URL. Note that for a failure on a host that is
+     * not in the SDK pin set the call is sent untouched whatever this returns, unless the implementation
+     * throws its own exception.
      *
-     * @param approovResults the TokenFetchResult from Approov
-     * @param url            the URL string for which the token was requested
-     * @return true if the token should be added to the request, false if the
-     *         request should proceed even though no token was obtained from the fetch
-     * @throws ApproovException The implementation can either return as described
-     *                          above or throw an ApproovException encoding the cause of the failure
+     * @param approovResults is the TokenFetchResult from Approov
+     * @param url is the host for which the token was requested
+     * @return true if the call should proceed with the Approov headers its status allows, false if it
+     * should proceed without any Approov headers
+     * @throws ApproovException if the call is to be aborted
      */
+    @SuppressWarnings("deprecation")
     default boolean handleInterceptorFetchTokenResult(Approov.TokenFetchResult approovResults, String url)
             throws ApproovException {
         Approov.TokenFetchStatus status = approovResults.getStatus();
         switch (status) {
             case SUCCESS:
-                return true;
-            case NO_NETWORK:
-            case POOR_NETWORK:
-            case MITM_DETECTED:
-                // a networking failure that the user may be able to retry. If the fallback status
-                // is being injected then we still add the (status) header rather than aborting.
-                if (ApproovService.getUseApproovStatusIfNoToken())
-                    return true;
-                throw new ApproovNetworkException("Approov token fetch for " + url + ": " + status);
             case NO_APPROOV_SERVICE:
+                // NO_APPROOV_SERVICE proceeds with an empty token header (or the status) and any trace ID, as
+                // evidence that Approov processing occurred
+                return true;
             case UNKNOWN_URL:
             case UNPROTECTED_URL:
-                // forward the request without a token for URLs that are not protected by Approov; an
-                // unprotected URL (an API added with -noApproovToken) still gets header substitutions
+                // no Approov headers, as an UNKNOWN_URL host is not added to Approov and an UNPROTECTED_URL
+                // host is a secrets-only API that needs no token
                 return false;
             default:
-                throw new ApproovException("Approov token fetch for " + url + ": " + status);
+                String message = "Approov token fetch for " + url + ": " + status;
+                if (isNetworkFailure(status)) {
+                    // a network failure proceeds if the status is to be sent in the token header instead
+                    if (ApproovService.getUseApproovStatusIfNoToken())
+                        return true;
+                    throw ApproovService.standardDecision(new ApproovNetworkException(status, message));
+                }
+                throw ApproovService.standardDecision(new ApproovFetchStatusException(status, message));
         }
     }
 
     /**
-     * Decides how to handle the token fetch result while substituting headers from
-     * within the interceptor. Called once per header being processed for substitution.
+     * Decides how to handle the secure string fetch result while substituting headers from within the
+     * interceptor. This is called once per header being processed for substitution, and only for a call
+     * to a token-protected or secrets-only API. The default substitutes the header on SUCCESS and skips it
+     * on any other status, with the call proceeding. When the call proceeds without a secure string, the
+     * fetch status name replaces the placeholder after any required prefix, such as "X-Api-Key: REJECTED".
+     * A value that is not a secure string key (UNKNOWN_KEY) is left as the app wrote it.
      *
-     * @param approovResults the TokenFetchResult from Approov
-     * @param header         the header being substituted
+     * @param approovResults is the TokenFetchResult from Approov
+     * @param header is the header being substituted
      * @return true if substitution should proceed, false if it should be skipped
-     * @throws ApproovException The implementation can either return as described
-     *                          above or throw an ApproovException encoding the cause of the failure
+     * @throws ApproovException if an overriding implementation aborts the call, which the default never
+     * does
      */
     default boolean handleInterceptorHeaderSubstitutionResult(Approov.TokenFetchResult approovResults, String header)
             throws ApproovException {
-        Approov.TokenFetchStatus status = approovResults.getStatus();
-        switch (status) {
-            case SUCCESS:
-                return true;
-            case REJECTED:
-                throw new ApproovRejectionException("Header substitution for " + header + ": " + status
-                        + ": " + approovResults.getARC() + " " + approovResults.getRejectionReasons(),
-                        approovResults.getARC(), approovResults.getRejectionReasons());
-            case NO_NETWORK:
-            case POOR_NETWORK:
-            case MITM_DETECTED:
-                throw new ApproovNetworkException("Header substitution for " + header + ": " + status);
-            case UNKNOWN_KEY:
-                return false;
-            default:
-                throw new ApproovException("Header substitution for " + header + ": " + status);
-        }
+        return approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS;
     }
 
     /**
-     * Called after Approov has processed a network request, allowing further
-     * modifications (for example to add message signature headers).
+     * Called after Approov has processed a call, allowing further changes, such as message signing. gRPC
+     * changes the metadata in place.
      *
-     * @param request the processed request
-     * @param changes the mutations applied to the request by Approov
-     * @return the final request to use to complete the Approov interceptor step
-     * @throws ApproovException The implementation can either return as described
-     *                          above or throw an ApproovException encoding the cause of the failure
+     * @param request is the processed call
+     * @param changes is the mutations applied to the call by Approov
+     * @return the request, which carries the same Metadata instance
+     * @throws ApproovException if an overriding implementation aborts the call
      */
     default ApproovRequest handleInterceptorProcessedRequest(ApproovRequest request, ApproovRequestMutations changes)
             throws ApproovException {
-        // No further changes to the request are required
+        // no further changes to the request are required
         return request;
     }
 
     /**
-     * Decides whether certificate pinning should be applied to a hostname or not.
+     * Decides whether certificate pinning should be applied to a connection to a host or not. This is
+     * called at each TLS handshake of an ApproovChannelBuilder channel.
      *
-     * @param hostname the hostname being processed
+     * @param hostname the host being connected to
      * @return true if pinning should be applied, false to skip it
      */
     default boolean handlePinningShouldProcessRequest(String hostname) {
-        // By default do not skip pinning for any requests
+        // by default do not skip pinning for any connection
         return true;
     }
 }

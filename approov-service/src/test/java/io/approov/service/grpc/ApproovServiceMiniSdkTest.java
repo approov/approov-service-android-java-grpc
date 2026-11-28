@@ -87,17 +87,17 @@ public class ApproovServiceMiniSdkTest {
     // ==================================================================================
 
     @Test
-    public void testInitializeAcceptsSameConfigAndIgnoresDifferentConfig() {
+    public void testInitializeAcceptsSameConfigAndRejectsDifferentConfig() {
         // the same config is forwarded to the SDK, which returns false (already initialized); the
         // service layer treats this as success and stays initialized
         ApproovService.initialize(context, validInitialConfig);
         assertTrue(ApproovService.isInitialized());
         assertTrue(ApproovService.isApproovEnabled());
 
-        // a different config is forwarded to the SDK, which throws IllegalStateException; as in 3.5.3
-        // the service layer logs the error, does not throw, and keeps the original config
+        // a different config is forwarded to the SDK, which throws IllegalStateException; the exception
+        // reaches the caller and the service layer keeps the original config
         String differentConfig = "#cb-other#mAxOF0ekJUOC36J5XWmVmVipOcUoEdMjhPSp2FVtyTo=";
-        ApproovService.initialize(context, differentConfig);
+        assertThrows(IllegalStateException.class, () -> ApproovService.initialize(context, differentConfig));
         assertTrue(ApproovService.isInitialized());
         assertTrue(ApproovService.isApproovEnabled());
     }
