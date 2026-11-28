@@ -742,7 +742,7 @@ public class ApproovService {
             return null;
         }
         ApproovLog.d(TAG, "getAccountMessageSignature");
-        return Approov.getMessageSignature(message);
+        return Approov.getAccountMessageSignature(message);
     }
 
     /**
@@ -949,8 +949,7 @@ public class ApproovService {
                 changes.setTokenHeaderKey(tokenHeader[0]);
             }
 
-            // the trace ID header is only sent with a trace ID, as message signing cannot cover an empty
-            // header value
+            // the trace ID header is only sent when the SDK gives a trace ID that is not empty
             String traceIDHeaderKey = getTraceIDHeader();
             String traceID = approovResults.getTraceID();
             if ((traceIDHeaderKey != null) && !traceIDHeaderKey.isEmpty() && (traceID != null) && !traceID.isEmpty()) {

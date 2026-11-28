@@ -58,6 +58,8 @@ android {
             java {
                 if (findProject(':approov-sdk') == null || findProject(':test-support') == null) {
                     exclude '**/ApproovServiceMiniSdkTest.java'
+                    // the other tests that need the test SDK
+                    exclude '**/MiniSdk*Test.java', '**/*370Test.java', '**/RecordingSdk.java', '**/RequestPathTestBase.java'
                 }
             }
         }
