@@ -36,40 +36,18 @@ Note that the minimum SDK version you can use with the Approov package is 23 (An
 Please read the [Targeting Android 11 and Above](https://approov.io/docs/latest/approov-usage-documentation/#targeting-android-11-and-above) section of the reference documentation if targeting Android 11 (API level 30) or above.
 
 ## INITIALIZING APPROOV SERVICE
-In order to use the `ApproovService` you must initialize it when your app is created, usually in the `onCreate` method of your custom `Application` class. Initialization can fail (bad config, SDK error), so wrap it in a `try/catch` and make sure your app survives a failure rather than crashing:
+In order to use the `ApproovService` you must initialize it when your app is created, usually in the `onCreate` method of your custom `Application` class. If the config is not valid, `initialize` logs the error and the service layer stays uninitialized, so gRPC calls through the interceptor fail. To continue without Approov protection, initialize again with an empty config (bypass mode):
 
 ```java
-import android.util.Log;
 import io.approov.service.grpc.ApproovService;
-import java.util.UUID;
 
 public class YourApp extends Application {
-    private static final String TAG = "YourApp";
-
     @Override
     public void onCreate() {
         super.onCreate();
-
-        // An app-generated id used to correlate this install/session across your own app
-        // logs and your backend. Use a UUID, or any session/user identifier you already
-        // have — it is NOT an Approov secret.
-        String correlationId = UUID.randomUUID().toString();
-
-        try {
-            ApproovService.initialize(getApplicationContext(), "<enter-your-config-string-here>");
-            // Confirm Approov is actually active before treating it as enabled, then log
-            // identifiers for correlation / observability.
-            if (ApproovService.isApproovEnabled()) {
-                Log.i(TAG, "Approov initialized; deviceID=" + ApproovService.getDeviceID()
-                        + " session=" + correlationId);
-            } else {
-                Log.w(TAG, "Approov initialized in bypass mode (no protection); session=" + correlationId);
-            }
-        } catch (Exception e) {
-            // Initialization failed — log it and continue UNPROTECTED so the app still works.
-            // Re-initializing with an empty config string enters bypass mode (initialized, but
-            // no Approov token injection, pinning, or secret substitution).
-            Log.e(TAG, "Approov init failed (session=" + correlationId + "); continuing unprotected", e);
+        ApproovService.initialize(getApplicationContext(), "<enter-your-config-string-here>");
+        if (!ApproovService.isInitialized()) {
+            // the error is in the log; bypass mode sends requests without Approov protection
             ApproovService.initialize(getApplicationContext(), "");
         }
     }

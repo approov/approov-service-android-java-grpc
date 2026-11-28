@@ -28,7 +28,7 @@ Initializes the Approov SDK with the configuration string. This should be called
 ApproovService.initialize(context, "<config-string>");
 ```
 
-If an attempt is made to initialize with a different non-empty config, an error log is emitted and the call is ignored. Passing an empty config string or null bypasses Approov SDK initialization, running in bypass mode.
+If an attempt is made to initialize with a different non-empty config, an error log is emitted and the call is ignored. A config that is not valid is logged and the service layer stays uninitialized. Passing an empty config string or null bypasses Approov SDK initialization, running in bypass mode.
 
 ### setProceedOnNetworkFail(boolean proceed) — *deprecated*
 
@@ -106,7 +106,7 @@ ApproovService.removeExclusionURLRegex("https://grpc.example.com/health\\..*");
 
 ### setApproovTraceIDHeader(String header)
 
-Sets the header on which the optional Approov trace ID is placed. The default is `"Approov-TraceID"`. Pass `null` to disable emission of the trace ID header.
+Sets the header on which the optional Approov trace ID is placed. The default is `"Approov-TraceID"`. Pass `null` to disable emission of the trace ID header. The header is not sent when the SDK gives no trace ID.
 
 ```java
 ApproovService.setApproovTraceIDHeader("Approov-TraceID");
@@ -265,7 +265,7 @@ ApproovClientInterceptor interceptor = new ApproovClientInterceptor(channel);
 
 `ApproovServiceMutator` is an interface that lets you override the service layer's default fail-closed decision making at key points in the attestation and interceptor flows. Every method has a default implementation, so you only override the hooks you care about. The default mutator is exposed as `ApproovServiceMutator.DEFAULT`.
 
-The default behavior is **fail-closed** for all token fetch statuses except `SUCCESS` and the unprotected statuses `NO_APPROOV_SERVICE` / `UNKNOWN_URL` / `UNPROTECTED_URL` (which are forwarded without a token). See the [fetch status handling documentation](https://ext.approov.io/docs/latest/approov-direct-sdk-integration/#fetch-status-handling).
+The default behavior is **fail-closed** for all token fetch statuses except `SUCCESS` and the unprotected statuses `NO_APPROOV_SERVICE` / `UNKNOWN_URL` / `UNPROTECTED_URL` (which are forwarded without a token). An `UNPROTECTED_URL` request (an API added with `-noApproovToken`) still gets its secure string header substitutions. See the [fetch status handling documentation](https://ext.approov.io/docs/latest/approov-direct-sdk-integration/#fetch-status-handling).
 
 Because gRPC carries no URL query string or accessible request body at the interceptor layer, the gRPC mutator omits query-parameter substitution and operates on the request hostname, the optional RPC path, and the gRPC `io.grpc.Metadata` headers.
 
@@ -312,7 +312,7 @@ The default factory signs `@method` and `@target-uri`, the Approov token and tra
 
 ### Fail-open policy
 
-Message signing is **fail-open** (TESTING_REQUIREMENTS.md §5). The signer fails **closed** — propagating the error and aborting the request — in only two cases:
+Message signing is **fail-open**. The signer fails **closed** (it propagates the error and aborts the request) in only two cases:
 
 1. the configured signing **algorithm is unsupported** (throws `ApproovException`); and
 2. a body digest configured as **required** cannot be generated (not applicable to gRPC, which has no accessible body).

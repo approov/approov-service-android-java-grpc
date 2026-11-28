@@ -12,13 +12,10 @@ import io.approov.service.grpc.ApproovChannelBuilder;
 import io.approov.service.grpc.ApproovClientInterceptor;
 import io.grpc.ManagedChannel;
 
-// Initialize the Approov service. Initialization can fail (bad config / SDK error), so guard it
-// and fall back to bypass mode (empty config) rather than letting the app crash. See the README
-// "INITIALIZING APPROOV SERVICE" section for the full pattern (device-ID + session correlation logging).
-try {
-    ApproovService.initialize(getApplicationContext(), "<config-string>");
-} catch (Exception e) {
-    // Continue UNPROTECTED — requests go out without Approov protection; the backend stays the enforcement point.
+// Initialize the Approov service. If the config is not valid, the error is logged and the service
+// layer stays uninitialized. Bypass mode (empty config) sends requests without Approov protection.
+ApproovService.initialize(getApplicationContext(), "<config-string>");
+if (!ApproovService.isInitialized()) {
     ApproovService.initialize(getApplicationContext(), "");
 }
 
@@ -110,7 +107,7 @@ ApproovService.removeExclusionURLRegex("https://grpc.example.com/grpc.health\\..
 
 ## Trace ID Header
 
-By default the service layer adds an `Approov-TraceID` header to protected requests to aid debugging. You can change the header name, or disable it entirely by passing `null`:
+By default the service layer adds an `Approov-TraceID` header to protected requests to aid debugging, when the SDK gives a trace ID. You can change the header name, or disable it entirely by passing `null`:
 
 ```java
 ApproovService.setApproovTraceIDHeader("X-My-Trace");   // custom header name
