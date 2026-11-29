@@ -115,7 +115,7 @@ ExampleGrpc.ExampleBlockingStub stub = ExampleGrpc.newBlockingStub(channel)
         .withInterceptors(new ApproovClientInterceptor(channel));
 ```
 
-The interceptor adds the Approov token to the metadata of each call. It can also replace header values with [secure strings](ADVANCED.md#secure-strings). Use a TLS channel for every call that the interceptor protects. The interceptor cannot see whether a channel uses TLS.
+The interceptor adds the Approov token to the metadata of each call that uses TLS. It can also replace header values with [secure strings](ADVANCED.md#secure-strings). A call without TLS to one of your API domains fails. With `ApproovServiceMutator.ALWAYS_PROCEED`, it goes out with no Approov change.
 
 ## CUSTOMIZING THE BEHAVIOUR
 

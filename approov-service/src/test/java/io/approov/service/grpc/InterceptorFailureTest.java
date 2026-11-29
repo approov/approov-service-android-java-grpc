@@ -15,16 +15,19 @@ import org.robolectric.annotation.Config;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 
+import io.grpc.Attributes;
+import io.grpc.CallCredentials;
 import io.grpc.CallOptions;
 import io.grpc.Channel;
 import io.grpc.ClientCall;
 import io.grpc.Metadata;
 import io.grpc.MethodDescriptor;
+import io.grpc.SecurityLevel;
 import io.grpc.Status;
 
 /**
- * Checks that a call the interceptor fails is closed for the app with the Approov exception as its
- * cause, and that the call is never started on the channel, so no metadata leaves the device.
+ * Checks that a call the interceptor fails is failed by its call credentials with UNAVAILABLE and the
+ * Approov exception as its cause, so gRPC never creates its stream and no metadata leaves the device.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -80,14 +83,16 @@ public class InterceptorFailureTest {
         }
     }
 
-    // a channel that gives the recording call
+    // a channel that gives the recording call and keeps the call options it was given
     private static final class RecordingChannel extends Channel {
         final RecordingCall call = new RecordingCall();
+        CallOptions callOptions;
 
         @Override
         @SuppressWarnings("unchecked")
         public <ReqT, RespT> ClientCall<ReqT, RespT> newCall(MethodDescriptor<ReqT, RespT> method,
                 CallOptions callOptions) {
+            this.callOptions = callOptions;
             return (ClientCall<ReqT, RespT>) call;
         }
 
@@ -97,17 +102,46 @@ public class InterceptorFailureTest {
         }
     }
 
-    // a listener that records the close
-    private static final class RecordingListener extends ClientCall.Listener<String> {
-        Status status;
-        int closes;
+    // an applier that records what the call credentials did
+    private static final class RecordingApplier extends CallCredentials.MetadataApplier {
+        Status failure;
+        int applies;
+        int fails;
 
         @Override
-        public void onClose(Status status, Metadata trailers) {
-            this.status = status;
-            closes++;
+        public void apply(Metadata headers) {
+            applies++;
+        }
+
+        @Override
+        public void fail(Status status) {
+            failure = status;
+            fails++;
         }
     }
+
+    // request information for a TLS transport
+    private static final CallCredentials.RequestInfo TLS_REQUEST = new CallCredentials.RequestInfo() {
+        @Override
+        public MethodDescriptor<?, ?> getMethodDescriptor() {
+            return METHOD;
+        }
+
+        @Override
+        public SecurityLevel getSecurityLevel() {
+            return SecurityLevel.PRIVACY_AND_INTEGRITY;
+        }
+
+        @Override
+        public String getAuthority() {
+            return "grpc.example.com:443";
+        }
+
+        @Override
+        public Attributes getTransportAttrs() {
+            return Attributes.EMPTY;
+        }
+    };
 
     @Before
     public void setUp() {
@@ -120,25 +154,24 @@ public class InterceptorFailureTest {
     }
 
     @Test
-    public void callBeforeInitializeIsClosedWithTheCause() {
+    public void callBeforeInitializeIsFailedWithTheCause() {
         RecordingChannel channel = new RecordingChannel();
         ClientCall<String, String> call = new ApproovClientInterceptor(channel)
                 .interceptCall(METHOD, CallOptions.DEFAULT, channel);
-        RecordingListener listener = new RecordingListener();
+        call.start(new ClientCall.Listener<String>() {
+        }, new Metadata());
 
-        call.start(listener, new Metadata());
-        call.request(1);
-        call.sendMessage("request");
-        call.halfClose();
+        // gRPC applies the call credentials before it creates the stream
+        CallCredentials credentials = channel.callOptions.getCredentials();
+        assertNotNull(credentials);
+        RecordingApplier applier = new RecordingApplier();
+        credentials.applyRequestMetadata(TLS_REQUEST, Runnable::run, applier);
 
-        // the app gets one close with the Approov exception as its cause
-        assertEquals(1, listener.closes);
-        assertNotNull(listener.status);
-        assertEquals(Status.Code.UNAVAILABLE, listener.status.getCode());
-        assertTrue(listener.status.getCause() instanceof ApproovException);
-
-        // the call never reaches the channel
-        assertFalse(channel.call.started);
+        // the stream fails with UNAVAILABLE and the Approov exception as its cause
+        assertEquals(1, applier.fails);
+        assertEquals(0, applier.applies);
+        assertEquals(Status.Code.UNAVAILABLE, applier.failure.getCode());
+        assertTrue(applier.failure.getCause() instanceof ApproovException);
         assertFalse(channel.call.messageSent);
     }
 }

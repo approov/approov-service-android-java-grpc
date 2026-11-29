@@ -20,16 +20,31 @@ package io.approov.service.grpc;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.ArrayList;
+import java.util.concurrent.Executor;
 
+import io.grpc.Attributes;
+import io.grpc.CallCredentials;
 import io.grpc.CallOptions;
 import io.grpc.Channel;
 import io.grpc.ClientCall;
 import io.grpc.ClientInterceptor;
+import io.grpc.CompositeCallCredentials;
 import io.grpc.ForwardingClientCall.SimpleForwardingClientCall;
+import io.grpc.Grpc;
 import io.grpc.Metadata;
 import io.grpc.MethodDescriptor;
+import io.grpc.SecurityLevel;
 import io.grpc.Status;
 
+/**
+ * Adds Approov protection to each call on a channel. The protection is added when gRPC creates the stream
+ * of the call on a transport, as only then is it known whether the call uses TLS. A call that does not use
+ * TLS gets no Approov protection, and a call to an Approov API domain without TLS fails unless the service
+ * mutator lets it proceed. The interceptor attaches call credentials to each call, after any call
+ * credentials the app set, so it must run after any interceptor that sets call credentials or reads the
+ * app's metadata.
+ */
 public class ApproovClientInterceptor implements ClientInterceptor {
 
     /** Host for which to fetch Approov tokens */
@@ -72,6 +87,52 @@ public class ApproovClientInterceptor implements ClientInterceptor {
         }
     }
 
+    /**
+     * Determines if the transport of a call uses TLS. Only a transport with the PRIVACY_AND_INTEGRITY
+     * security level and an SSL session does.
+     *
+     * @param requestInfo is the information gRPC gives the call credentials of the call
+     * @return true if the call uses TLS, false otherwise
+     */
+    static boolean isTls(CallCredentials.RequestInfo requestInfo) {
+        if (requestInfo.getSecurityLevel() != SecurityLevel.PRIVACY_AND_INTEGRITY)
+            return false;
+        Attributes transportAttrs = requestInfo.getTransportAttrs();
+        return (transportAttrs != null) && (transportAttrs.get(Grpc.TRANSPORT_ATTR_SSL_SESSION) != null);
+    }
+
+    /**
+     * Moves the app's metadata out of the metadata of a call, except the keys reserved by gRPC, which
+     * start with "grpc-". The call credentials put it back with the Approov changes, as they can only add
+     * to the metadata of the call.
+     *
+     * @param headers is the metadata of the call, from which the app's metadata is removed
+     * @return the app's metadata
+     */
+    static Metadata takeAppMetadata(Metadata headers) {
+        Metadata taken = new Metadata();
+        for (String name : new ArrayList<>(headers.keys())) {
+            if (name.startsWith("grpc-"))
+                continue;
+            if (name.endsWith(Metadata.BINARY_HEADER_SUFFIX)) {
+                Metadata.Key<byte[]> key = Metadata.Key.of(name, Metadata.BINARY_BYTE_MARSHALLER);
+                Iterable<byte[]> values = headers.removeAll(key);
+                if (values != null) {
+                    for (byte[] value : values)
+                        taken.put(key, value);
+                }
+            } else {
+                Metadata.Key<String> key = Metadata.Key.of(name, Metadata.ASCII_STRING_MARSHALLER);
+                Iterable<String> values = headers.removeAll(key);
+                if (values != null) {
+                    for (String value : values)
+                        taken.put(key, value);
+                }
+            }
+        }
+        return taken;
+    }
+
     @Override
     public <ReqT, RespT> ClientCall<ReqT, RespT> interceptCall(
             MethodDescriptor<ReqT, RespT> method,
@@ -79,78 +140,77 @@ public class ApproovClientInterceptor implements ClientInterceptor {
         // capture the RPC path ("/package.Service/Method") so it can be threaded through to message
         // signing (@path / @target-uri derived components) and exclusion URL matching
         String path = "/" + method.getFullMethodName();
-        return new ApproovClientCall<>(next.newCall(method, callOptions), path);
+        ApproovCallCredentials approovCredentials = new ApproovCallCredentials(path);
+
+        // the app's own call credentials are applied first, then the Approov ones
+        CallCredentials appCredentials = callOptions.getCredentials();
+        CallCredentials credentials = (appCredentials == null) ? approovCredentials
+                : new CompositeCallCredentials(appCredentials, approovCredentials);
+        return new ApproovClientCall<>(next.newCall(method, callOptions.withCallCredentials(credentials)),
+                approovCredentials);
     }
 
     /**
-     * Call to a remote method where an Approov token is added to the metadata (i.e. headers) for channels to hosts that
-     * are configured to be Approov protected.
-     * Note that an invocation of start may cause an Approov token to be fetched over the network. If the Approov
-     * processing fails, the call is not started on the channel, so no metadata is sent. The app gets the call closed
-     * with status UNAVAILABLE and the ApproovException as its cause, and any later use of the call does nothing.
+     * Call credentials that add the Approov protection to the metadata of one call. gRPC applies them on
+     * each attempt of the call, when it creates the stream on a transport, so each attempt starts from the
+     * app's metadata and fetches its own token. If the Approov processing fails, the stream fails with
+     * status UNAVAILABLE and the ApproovException as its cause, and nothing is sent.
      */
-    private final class ApproovClientCall<ReqT, RespT> extends SimpleForwardingClientCall<ReqT, RespT> {
+    private final class ApproovCallCredentials extends CallCredentials {
 
         /** RPC path ("/package.Service/Method") threaded through for signing and exclusion matching */
         private final String path;
 
-        /** true if the Approov processing failed, so the call is closed and never started on the channel */
-        private volatile boolean failed;
+        /** the app's metadata, taken from the call when it starts */
+        private volatile Metadata appMetadata;
 
-        // Non private to avoid synthetic class
-        ApproovClientCall(ClientCall<ReqT, RespT> call, String path) {
-            super(call);
+        ApproovCallCredentials(String path) {
             this.path = path;
         }
 
         @Override
-        public void start(Listener<RespT> responseListener, Metadata headers) {
+        public void applyRequestMetadata(RequestInfo requestInfo, Executor appExecutor, MetadataApplier applier) {
+            final boolean tls = isTls(requestInfo);
+            final Metadata app = appMetadata;
             try {
-                ApproovService.addApproov(host, port, path, headers);
-            } catch (Exception e) {
-                // the call is closed for the app with the cause, and never reaches the channel
-                failed = true;
-                responseListener.onClose(Status.UNAVAILABLE.withDescription(e.getMessage()).withCause(e), new Metadata());
-                return;
+                appExecutor.execute(() -> {
+                    Metadata headers = new Metadata();
+                    if (app != null)
+                        headers.merge(app);
+                    try {
+                        ApproovService.addApproov(host, port, path, headers, tls);
+                    } catch (Exception e) {
+                        applier.fail(Status.UNAVAILABLE.withDescription(e.getMessage()).withCause(e));
+                        return;
+                    }
+                    applier.apply(headers);
+                });
+            } catch (RuntimeException e) {
+                applier.fail(Status.UNAVAILABLE.withDescription(e.getMessage()).withCause(e));
             }
+        }
+    }
+
+    /**
+     * Call to a remote method that takes the app's metadata when it starts, so that its call credentials
+     * can add it back with the Approov protection.
+     */
+    private static final class ApproovClientCall<ReqT, RespT> extends SimpleForwardingClientCall<ReqT, RespT> {
+
+        /** the call credentials that add the Approov protection to this call */
+        private final ApproovCallCredentials credentials;
+
+        // Non private to avoid synthetic class
+        ApproovClientCall(ClientCall<ReqT, RespT> call, ApproovCallCredentials credentials) {
+            super(call);
+            this.credentials = credentials;
+        }
+
+        @Override
+        public void start(Listener<RespT> responseListener, Metadata headers) {
+            credentials.appMetadata = takeAppMetadata(headers);
             super.start(responseListener, headers);
-        }
-
-        @Override
-        public void request(int numMessages) {
-            if (!failed)
-                super.request(numMessages);
-        }
-
-        @Override
-        public void cancel(String message, Throwable cause) {
-            if (!failed)
-                super.cancel(message, cause);
-        }
-
-        @Override
-        public void halfClose() {
-            if (!failed)
-                super.halfClose();
-        }
-
-        @Override
-        public void sendMessage(ReqT message) {
-            if (!failed)
-                super.sendMessage(message);
-        }
-
-        @Override
-        public boolean isReady() {
-            return !failed && super.isReady();
-        }
-
-        @Override
-        public void setMessageCompression(boolean enabled) {
-            if (!failed)
-                super.setMessageCompression(enabled);
         }
     }
 
 }
-

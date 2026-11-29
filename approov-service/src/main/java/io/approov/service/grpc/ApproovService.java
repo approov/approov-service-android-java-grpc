@@ -873,6 +873,43 @@ public class ApproovService {
      * @throws ApproovException if the call is to be aborted
      */
     static void addApproov(String host, int port, String path, Metadata headers) throws ApproovException {
+        addApproov(host, port, path, headers, true);
+    }
+
+    /**
+     * Gets the URL for which the token of a call is fetched, which is "https://" and the host for a call
+     * that uses TLS and "http://" and the host for a call that does not, followed by the port if it is known
+     * and is not the default port of the scheme. The SDK gives BAD_URL for an http URL to an Approov API
+     * domain.
+     *
+     * @param host the host of the call
+     * @param port the port of the channel, or -1 if not known
+     * @param tls true if the call uses TLS
+     * @return the URL for the token fetch
+     */
+    static String tokenFetchURL(String host, int port, boolean tls) {
+        int defaultPort = tls ? 443 : 80;
+        StringBuilder url = new StringBuilder(tls ? "https://" : "http://").append(host);
+        if ((port != -1) && (port != defaultPort))
+            url.append(':').append(port);
+        return url.toString();
+    }
+
+    /**
+     * Adds the Approov protection to the metadata of a gRPC call, as addApproov(host, port, path, headers)
+     * does for a call that uses TLS. A call that does not use TLS gets its token fetched for an http URL,
+     * and it gets no Approov change whatever the result: no token or trace header, no secure string and no
+     * processed request hook. It is aborted only if the service mutator throws.
+     *
+     * @param host the host for which to fetch the Approov token
+     * @param port the port of the channel, or -1 if not known
+     * @param path the RPC path ("/package.Service/Method") or null if unavailable
+     * @param headers the metadata to which to add the Approov protection (mutated in place)
+     * @param tls true if the call uses TLS
+     * @throws ApproovException if the call is to be aborted
+     */
+    static void addApproov(String host, int port, String path, Metadata headers, boolean tls)
+            throws ApproovException {
         // a call before initialize fails
         if (!isApproovServiceEnabled())
             throw new ApproovException("Approov not initialized");
@@ -893,7 +930,7 @@ public class ApproovService {
         }
 
         // request an Approov token for the host, bound to the value of any token binding header
-        Approov.TokenFetchResult approovResults = bindAndFetchToken(host, headers);
+        Approov.TokenFetchResult approovResults = bindAndFetchToken(tokenFetchURL(host, port, tls), headers);
 
         // provide information about the obtained token or error (note "approov token -check" can
         // be used to check the validity of the token and if you use token annotations they
@@ -924,6 +961,12 @@ public class ApproovService {
                 () -> mutator.handleInterceptorFetchTokenResult(tokenResults, host));
         if (tokenStatus == Approov.TokenFetchStatus.UNKNOWN_URL) {
             // a host not added to Approov has nothing added or substituted, whatever the mutator decided
+            return;
+        }
+        if (!tls) {
+            // a call that does not use TLS never carries Approov protection, whatever the mutator decided
+            ApproovLog.w(TAG, "Call to " + host + " does not use TLS, proceeding with no Approov change: "
+                    + describeStatus(approovResults));
             return;
         }
         if (failure && !proceedWithHeaders) {
@@ -1034,23 +1077,23 @@ public class ApproovService {
      * under a lock, as otherwise two calls binding different values could each get a token bound to the
      * value of the other. Calls without a binding value fetch concurrently.
      *
-     * @param host is the host to fetch the token for
+     * @param url is the URL to fetch the token for
      * @param headers is the metadata that may carry the binding header
      * @return the fetch result, never null
      * @throws ApproovException if the SDK fails or returns no result
      */
-    private static Approov.TokenFetchResult bindAndFetchToken(String host, Metadata headers) throws ApproovException {
+    private static Approov.TokenFetchResult bindAndFetchToken(String url, Metadata headers) throws ApproovException {
         String bindingHeader = getBindingHeader();
         String bindingValue = (bindingHeader != null)
                 ? headers.get(Metadata.Key.of(bindingHeader, Metadata.ASCII_STRING_MARSHALLER)) : null;
         Approov.TokenFetchResult approovResults;
         try {
             if (bindingValue == null) {
-                approovResults = Approov.fetchApproovTokenAndWait(host);
+                approovResults = Approov.fetchApproovTokenAndWait(url);
             } else {
                 synchronized (BINDING_LOCK) {
                     Approov.setDataHashInToken(bindingValue);
-                    approovResults = Approov.fetchApproovTokenAndWait(host);
+                    approovResults = Approov.fetchApproovTokenAndWait(url);
                 }
             }
         } catch (RuntimeException e) {

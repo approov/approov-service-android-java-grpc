@@ -435,7 +435,9 @@ A gRPC `ClientInterceptor` that adds the Approov protection to the metadata of e
 ApproovClientInterceptor(Channel channel)
 ```
 
-It takes the host and the port of the calls from `channel.authority()`. It fetches the token for that host. It gives the RPC path, `/<package>.<Service>/<Method>`, to message signing and to the exclusion check. It throws `IllegalArgumentException` if the authority is not valid.
+It takes the host and the port of the calls from `channel.authority()`. It gives the RPC path, `/<package>.<Service>/<Method>`, to message signing and to the exclusion check. It throws `IllegalArgumentException` if the authority is not valid.
+
+The interceptor adds call credentials to each call, after the call credentials your app set. They add the Approov protection when gRPC opens the stream of the call, because only then can the package see if the call uses TLS. The SDK gets the URL `https://<host>[:<port>]` for a call with TLS and `http://<host>[:<port>]` for a call without TLS. A call without TLS gets no Approov change. For your API domains, the SDK gives `BAD_URL`, so `CLOSE_FAILURE` fails the call. Make sure that the interceptor runs after each interceptor that sets call credentials or reads the call metadata.
 
 ## ApproovServiceMutator
 

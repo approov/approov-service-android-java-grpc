@@ -29,6 +29,7 @@ Based on the attestation outcome and the kind of host, the package and its [serv
 | a host not protected by Approov | `UNKNOWN_URL` | nothing |
 | a token-fetch failure, to a host protected by Approov | a failure status | depends on the service mutator (see below) |
 | a token-fetch failure, to a host not protected by Approov | a failure status | nothing (see below) |
+| a call without TLS, to a host protected by Approov | `BAD_URL` | nothing. Under `CLOSE_FAILURE` the call fails |
 
 A failure status means the app could not complete the attestation. For example, there was no network, or the Approov service could not be reached. The [service mutator](#what-happens-by-default) then decides whether the call fails in the app or is sent. A call that is sent carries the `Approov-Token` header with an empty token after any prefix. If you turned on [setUseApproovStatusIfNoToken](REFERENCE.md#setuseapproovstatusifnotoken), it carries the status name instead. It carries the trace header when the SDK gives a trace ID. It carries no secure strings.
 

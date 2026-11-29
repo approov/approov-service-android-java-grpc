@@ -141,7 +141,7 @@ public class TokenBindingAtomicity370Test extends RequestPathTestBase {
         sendConcurrently("Bearer only");
         List<String> calls = sdk.snapshot();
         int set = calls.indexOf("setDataHashInToken");
-        int fetch = calls.indexOf("fetchApproovTokenAndWait:" + HOST);
+        int fetch = calls.indexOf("fetchApproovTokenAndWait:https://" + HOST);
         assertTrue(calls.toString(), (set >= 0) && (fetch > set));
     }
 

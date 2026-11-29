@@ -25,6 +25,7 @@ Entries marked **Breaking** need a source change. See [Upgrading from 3.5.x](REA
 
 ### Changed
 - **Breaking:** `initialize` throws `IllegalArgumentException` for a `null` context or a `null` config. It passes on the SDK's `IllegalArgumentException` for a config that is not valid, and `IllegalStateException` for a config that is different from the one in use. 3.5.3 logged these and returned. Put `initialize` in a `try`/`catch` block.
+- **Breaking:** A call without TLS gets no Approov protection. The SDK gets an `http://` URL for it and gives `BAD_URL` for your API domains. Under `CLOSE_FAILURE` the call fails with status `UNAVAILABLE`. Under `ALWAYS_PROCEED` it goes out with no token, trace header, secure string or signature. Use a TLS channel for your API domains.
 - The package depends on Approov SDK 3.7.0, where 3.5.3 depended on 3.5.3.
 - A failed token fetch only affects calls to your Approov API domains, the hosts in your pin set. Calls to other hosts are sent untouched.
 - On `NO_APPROOV_SERVICE`, a call to an Approov API domain carries the token header with an empty token, or the status with `setUseApproovStatusIfNoToken(true)`.
