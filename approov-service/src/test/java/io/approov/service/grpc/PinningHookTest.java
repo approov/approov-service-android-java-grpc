@@ -21,7 +21,6 @@ import org.robolectric.shadows.ShadowLog;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -32,11 +31,9 @@ import io.grpc.okhttp.OkHttpChannelBuilder;
 import okhttp3.tls.HeldCertificate;
 
 /**
- * The pinning hook, handlePinningShouldProcessRequest, is asked with the host at each TLS handshake while Approov
- * protection is enabled. A host it opts out gets no Approov pinning and relies on OS trust only, and its pins are
- * not read. A hook that throws fails the handshake closed with one error log, and the exception never reaches the
- * app. Before initialization and in bypass mode the hook is not asked. Each channel built by ApproovChannelBuilder
- * checks its connections with the pinning verifier.
+ * The pinning hook, handlePinningShouldProcessRequest, is never asked: the pins of an Approov API domain are
+ * always checked, whatever the installed mutator answers, and a hook that throws has no effect. Each channel
+ * built by ApproovChannelBuilder checks its connections with the pinning verifier.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -82,24 +79,24 @@ public class PinningHookTest {
     }
 
     @Test
-    public void theHookIsAskedWithTheHostAtEachHandshake() {
+    public void theHookIsNeverAsked() {
         ApproovService.setServiceMutator(pinningDecidedBy(true));
         ApproovPinningHostnameVerifier verifier = verifier(source);
         assertFalse(verifier.verify("LocalHost.", session));
         assertFalse(verifier.verify("localhost", session));
-        assertEquals(Arrays.asList("LocalHost.", "localhost"), asked);
+        assertEquals(0, asked.size());
     }
 
     @Test
-    public void anOptedOutHostIsNotPinnedAndItsPinsAreNotRead() {
+    public void aHookThatOptsOutDoesNotSkipThePins() {
         ApproovService.setServiceMutator(pinningDecidedBy(false));
-        assertTrue(verifier(source).verify("localhost", session));
-        assertEquals(1, asked.size());
-        assertEquals(0, source.reads);
+        assertFalse(verifier(source).verify("localhost", session));
+        assertEquals(0, asked.size());
+        assertEquals(1, source.reads);
     }
 
     @Test
-    public void aHookThatThrowsFailsTheHandshakeClosedWithOneError() {
+    public void aHookThatThrowsHasNoEffect() {
         ApproovService.setServiceMutator(new ApproovServiceMutator() {
             @Override
             public boolean handlePinningShouldProcessRequest(String hostname) {
@@ -107,20 +104,9 @@ public class PinningHookTest {
             }
         });
         source.set("localhost", list());
-        assertFalse(verifier(source).verify("localhost", session));
-        List<String> errors = loggedByAny(Log.ERROR);
-        assertEquals(errors.toString(), 1, errors.size());
-        assertTrue(errors.get(0), errors.get(0).contains("handlePinningShouldProcessRequest"));
-        assertTrue(errors.get(0), errors.get(0).contains("hook failed"));
-        assertEquals(0, source.reads);
-    }
-
-    @Test
-    public void withoutProtectionTheHookIsNotAsked() {
-        ApproovService.setServiceMutator(pinningDecidedBy(true));
-        source.protectionEnabled = false;
         assertTrue(verifier(source).verify("localhost", session));
-        assertEquals(0, asked.size());
+        assertEquals(1, source.reads);
+        assertTrue(loggedByAny(Log.ERROR).isEmpty());
     }
 
     @Test

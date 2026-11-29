@@ -264,7 +264,7 @@ It is on by default for every domain you added to Approov. A connection that fai
 * The host is matched without regard to case, and one trailing dot is ignored.
 * A domain you added with no pins and no Managed Trust Roots is not checked. The package logs one warning for each such host.
 * If the pins cannot be read, the connection fails.
-* The package calls `handlePinningShouldProcessRequest(hostname)` of the service mutator at each TLS handshake.
+* The package does not call `handlePinningShouldProcessRequest` of the service mutator. It always checks the pins of a domain you added to Approov.
 
 A pin change applies to new connections. A gRPC channel keeps its connection open, so rebuild a long-lived channel if a pin change must apply at once.
 
@@ -284,7 +284,7 @@ The hooks:
 | `handleInterceptorFetchTokenResult` | given the token fetch result, whether to send the call with its Approov headers, send it without them, or abort it |
 | `handleInterceptorHeaderSubstitutionResult` | whether to apply a secure string substitution |
 | `handleInterceptorProcessedRequest` | final changes to the metadata of the processed call. The signer signs here, so a mutator that calls it makes its own changes first |
-| `handlePinningShouldProcessRequest` | whether Approov connection checks apply to a connection to a host |
+| `handlePinningShouldProcessRequest` | nothing in this package, which does not call it |
 | `handlePrecheckResult`, `handleFetchTokenResult`, `handleFetchSecureStringResult`, `handleFetchCustomJWTResult` | how the direct methods turn a result into an exception |
 
 ## Diagnostics

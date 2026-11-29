@@ -403,8 +403,8 @@ public interface ApproovServiceMutator {
     }
 
     /**
-     * Decides whether certificate pinning should be applied to a connection to a host or not. This is
-     * called at each TLS handshake of an ApproovChannelBuilder channel.
+     * Decides whether certificate pinning should be applied to a connection to a host or not. The gRPC
+     * package does not call this: it always checks the pins of an Approov API domain.
      *
      * @param hostname the host being connected to
      * @return true if pinning should be applied, false to skip it

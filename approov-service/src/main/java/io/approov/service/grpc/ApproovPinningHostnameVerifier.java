@@ -129,19 +129,6 @@ final class ApproovPinningHostnameVerifier implements HostnameVerifier {
         // different case or a trailing dot escapes the pins
         String host = ApproovService.normalizeHost(hostname);
 
-        // check if we are to proceed with any pinning processing, where a hook that fails rejects the host
-        // after callMutator has logged the failure
-        final ApproovServiceMutator mutator = ApproovService.getServiceMutator();
-        boolean shouldPin;
-        try {
-            shouldPin = ApproovService.callMutator("handlePinningShouldProcessRequest",
-                    () -> mutator.handlePinningShouldProcessRequest(hostname));
-        } catch (ApproovException e) {
-            return false;
-        }
-        if (!shouldPin)
-            return true;
-
         // a pin set that cannot be read fails closed, naming the host and the failure, never a pin
         Map<String, List<String>> allPins;
         try {
