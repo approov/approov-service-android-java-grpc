@@ -87,7 +87,7 @@ public class ApproovClientInterceptor implements ClientInterceptor {
      * are configured to be Approov protected.
      * Note that an invocation of start may cause an Approov token to be fetched over the network. If the Approov
      * processing fails, the call is not started on the channel, so no metadata is sent. The app gets the call closed
-     * with status CANCELLED and the ApproovException as its cause, and any later use of the call does nothing.
+     * with status UNAVAILABLE and the ApproovException as its cause, and any later use of the call does nothing.
      */
     private final class ApproovClientCall<ReqT, RespT> extends SimpleForwardingClientCall<ReqT, RespT> {
 
@@ -110,7 +110,7 @@ public class ApproovClientInterceptor implements ClientInterceptor {
             } catch (Exception e) {
                 // the call is closed for the app with the cause, and never reaches the channel
                 failed = true;
-                responseListener.onClose(Status.CANCELLED.withDescription(e.getMessage()).withCause(e), new Metadata());
+                responseListener.onClose(Status.UNAVAILABLE.withDescription(e.getMessage()).withCause(e), new Metadata());
                 return;
             }
             super.start(responseListener, headers);

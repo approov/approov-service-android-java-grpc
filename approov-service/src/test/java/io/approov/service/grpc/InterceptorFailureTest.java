@@ -134,7 +134,7 @@ public class InterceptorFailureTest {
         // the app gets one close with the Approov exception as its cause
         assertEquals(1, listener.closes);
         assertNotNull(listener.status);
-        assertEquals(Status.Code.CANCELLED, listener.status.getCode());
+        assertEquals(Status.Code.UNAVAILABLE, listener.status.getCode());
         assertTrue(listener.status.getCause() instanceof ApproovException);
 
         // the call never reaches the channel

@@ -21,7 +21,7 @@ Some calls are never failed by a token fetch:
 * A call to an API you added with `-noApproovToken` (status `UNPROTECTED_URL`) receives its secure strings, but no Approov header.
 * A call to a host you have not added to Approov (status `UNKNOWN_URL`) is sent unchanged.
 
-When the package fails a call, the interceptor does not send it and closes it with status `CANCELLED`, with the `ApproovException` as the cause. These exceptions can fail a call:
+When the package fails a call, the interceptor does not send it and closes it with status `UNAVAILABLE`, with the `ApproovException` as the cause. These exceptions can fail a call:
 
 * a token fetch failure, under the decisions of the installed mutator
 * an unsupported signing algorithm in the message signing configuration
@@ -135,7 +135,7 @@ Three standard mutators are provided:
 ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
 ```
 
-A custom mutator makes the `CLOSE_FAILURE` decisions for every hook it does not override. A custom mutator may abort a call from any interceptor hook. To do so it throws an `ApproovException`, which becomes the cause of the cancelled call.
+A custom mutator makes the `CLOSE_FAILURE` decisions for every hook it does not override. A custom mutator may abort a call from any interceptor hook. To do so it throws an `ApproovException`, which becomes the cause of the failed call.
 
 ## getServiceMutator
 Returns the service mutator that is currently installed. It is never `null`.
