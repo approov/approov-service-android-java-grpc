@@ -4,7 +4,7 @@ All notable changes to this package will be documented in this file.
 
 The format is based on Keep a Changelog and this project adheres to Semantic Versioning.
 
-## [3.5.4] - YYYY-MM-DD
+## [3.5.4] - 2026-11-30
 
 Entries marked **Breaking** need a source change.
 
