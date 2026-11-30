@@ -26,7 +26,7 @@ BODY_ARTIFACT="service.grpc-${CURRENT_TAG}.zip"
 MAVEN_CREDENTIALS=$(printf "${MAVEN_USERNAME}:${MAVEN_PASSWORD}" | base64)
 # Publish the body artifact
 curl --request POST \
-  --verbose \
+  --fail-with-body --silent --show-error \
   --header "Authorization: Bearer ${MAVEN_CREDENTIALS}" \
   --form "bundle=@${BODY_ARTIFACT}" \
   "https://central.sonatype.com/api/v1/publisher/upload?publishingType=AUTOMATIC&name=service.grpc"

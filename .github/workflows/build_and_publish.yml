@@ -4,9 +4,11 @@ on:
   push:
     tags:
       - '[0-9]+.[0-9]+.[0-9]+' # Matches tags in the form 3.3.0
+  workflow_dispatch:
 
 jobs:
   maven-publish:
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -30,14 +32,14 @@ jobs:
     # update is rejected safely and nothing is published.
     - name: Verify CHANGELOG entry matches tag
       run: |
-        TAG="${{ github.ref_name }}"
+        TAG="$CURRENT_TAG"
         echo "Requested publish tag: $TAG"
-        # Top-most version header in CHANGELOG.md (## [x.y.z]).
-        LATEST=$(grep -m1 -oE '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md | grep -oE '[0-9]+\.[0-9]+\.[0-9]+') || true
-        if [ -z "$LATEST" ]; then
-          echo "::error::No version header (## [x.y.z]) found in CHANGELOG.md. Refusing to publish."
+        ENTRY=$(grep -m1 -E '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md) || true
+        if [[ ! "$ENTRY" =~ ^'## ['([0-9]+\.[0-9]+\.[0-9]+)'] - '[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+          echo "::error::The latest CHANGELOG.md version must have a release date. Refusing to publish."
           exit 1
         fi
+        LATEST="${BASH_REMATCH[1]}"
         if [ "$LATEST" != "$TAG" ]; then
           echo "::error::Tag $TAG has no matching CHANGELOG.md entry (latest documented version is $LATEST). Add a '## [$TAG]' entry to CHANGELOG.md before publishing. Refusing to publish."
           exit 1
@@ -92,7 +94,7 @@ jobs:
     # Inject the release version (the git tag) so the published AAR bakes the correct
     # BuildConfig.APPROOV_SERVICE_VERSION instead of the local-dev default ("dev").
     - name: Build AAR
-      run:  ./gradlew assembleRelease -PapproovServiceVersion=${{ github.ref_name }}
+      run: ./gradlew assembleRelease -PapproovServiceVersion="$CURRENT_TAG"
 
     - name: Create Package
       run: cd .maven && ./build-and-sign.sh

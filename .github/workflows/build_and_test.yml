@@ -239,6 +239,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -248,15 +249,22 @@ jobs:
       - name: Extract Version from CHANGELOG
         id: get-version
         run: |
-          VERSION=$(grep -m1 -oE '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md | grep -oE '[0-9]+\.[0-9]+\.[0-9]+') || true
-          if [ -z "$VERSION" ]; then
+          ENTRY=$(grep -m1 -E '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md) || true
+          if [ -z "$ENTRY" ]; then
             echo "::error::Could not find a version header (## [x.y.z]) in CHANGELOG.md"
             exit 1
           fi
+          if [[ ! "$ENTRY" =~ ^'## ['([0-9]+\.[0-9]+\.[0-9]+)'] - '[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "::notice::Skipping release until the latest CHANGELOG entry has a release date."
+            exit 0
+          fi
+          VERSION="${BASH_REMATCH[1]}"
           echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Version extracted from CHANGELOG.md is: $VERSION"
 
       - name: Create and Push Tag
+        id: release-tag
+        if: steps.get-version.outputs.VERSION != ''
         run: |
           VERSION="${{ steps.get-version.outputs.VERSION }}"
           
@@ -278,4 +286,13 @@ jobs:
           
           echo "Creating and pushing tag $VERSION..."
           git tag "$VERSION"
-          git push origin "$VERSION"
+          git push origin "refs/tags/$VERSION"
+          echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
+
+      # A push made with GITHUB_TOKEN does not trigger the tag-push workflow.
+      - name: Start Maven Publish
+        if: steps.release-tag.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release-tag.outputs.tag }}
+        run: gh workflow run build_and_publish.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG"
