@@ -142,8 +142,9 @@ Read the [changelog](CHANGELOG.md) for the full list of changes. Test your app a
 ### Code changes
 
 * Put `initialize` in a `try`/`catch` block, as in [initializing](#initializing). In 3.5.x, `initialize` logged an account ID that was not valid or was different, and returned. Now the exception of the SDK reaches your code. A `null` context or a `null` account ID throws `IllegalArgumentException`. Pass `""` for bypass mode.
-* `setProceedOnNetworkFail` is removed. In 3.5.x, `setProceedOnNetworkFail(true)` let a call go ahead without a token after a network failure. To go ahead now, install `ApproovServiceMutator.ALWAYS_PROCEED` or turn on `setUseApproovStatusIfNoToken(true)`.
+* `setProceedOnNetworkFail` is removed. In 3.5.3, `setProceedOnNetworkFail(true)` let a call go ahead without a token after a network failure. In 3.5.4 it had no effect. To go ahead now, install `ApproovServiceMutator.ALWAYS_PROCEED` or turn on `setUseApproovStatusIfNoToken(true)`.
 * `prefetch` is removed. The SDK does the prefetch itself.
+* If your code imports the message signing helper classes, change `io.approov.util.sig` to `io.approov.util.grpc.sig` and `io.approov.util.http.sfv` to `io.approov.util.grpc.http.sfv`.
 * Optional: change `setApproovHeader` to `setTokenHeader`, `getMessageSignature` to `getAccountMessageSignature`, and a `catch` of `ApproovNetworkException` to `ApproovFetchStatusException`. The old names still work, but are deprecated.
 
 Your backend can now receive a token header with an empty token, or a status name in place of a secure string. See [what each call carries](ADVANCED.md#what-each-call-carries).
