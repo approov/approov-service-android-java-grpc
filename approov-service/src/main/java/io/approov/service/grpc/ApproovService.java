@@ -1,6 +1,6 @@
 //
 // MIT License
-// 
+//
 // Copyright (c) 2016-present, Critical Blue Ltd.
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
@@ -10,7 +10,7 @@
 //
 // The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
 // Software.
-// 
+//
 // THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
 // WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 // COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
@@ -23,11 +23,14 @@ import android.util.Log;
 
 import com.criticalblue.approovsdk.Approov;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 import io.grpc.Metadata;
 
@@ -41,6 +44,9 @@ public class ApproovService {
 
     /** default prefix to be added before the Approov token by default */
     private static final String APPROOV_TOKEN_PREFIX = "";
+
+    /** default header that will be used to carry the optional Approov trace ID */
+    private static final String APPROOV_TRACE_ID_HEADER = "Approov-TraceID";
 
     /** true if the Approov SDK initialized okay */
     private static boolean initialized = false;
@@ -61,6 +67,15 @@ public class ApproovService {
     /** any header to be used for binding in Approov tokens or null if not set */
     private static String bindingHeader = null;
 
+    /** header to be used to send the optional Approov trace ID, or null if disabled */
+    private static String approovTraceIDHeader = APPROOV_TRACE_ID_HEADER;
+
+    /** true if the fetch status string should be injected into the token header when no real token is available */
+    private static boolean useApproovStatusIfNoToken = false;
+
+    /** the active service mutator, used to override default decision/processing behavior */
+    private static ApproovServiceMutator serviceMutator = ApproovServiceMutator.DEFAULT;
+
     /** map of headers that should have their values substituted for secure strings, mapped to their required
      * prefixes */
     private static final Map<String, String> substitutionHeaders;
@@ -68,8 +83,77 @@ public class ApproovService {
         substitutionHeaders = new HashMap<>();
     }
 
+    /** map of URL regexs that should be excluded from any Approov protection, mapped to the compiled pattern */
+    private static final Map<String, Pattern> exclusionURLRegexs;
+    static {
+        exclusionURLRegexs = new HashMap<>();
+    }
+
     /** Private constructor to prevent instantiation as this is a static only class */
     private ApproovService() {}
+
+    /**
+     * Initializes the Approov service with an account configuration and an optional comment.
+     *
+     * Every non-empty config is forwarded to the native Approov SDK. If the SDK rejects the call (for
+     * example a malformed config, or a config that is different from the one already in use) the
+     * error is logged and the service layer state is not changed. If the SDK accepts the call
+     * (including returning {@code false} for the same config) the service layer state is reset to its
+     * defaults, including the service mutator. An empty config after a valid config is ignored and is
+     * not forwarded.
+     *
+     * @param context the Application context
+     * @param config the configuration string, or empty for no SDK initialization
+     * @param comment the comment string, or null for no comment; it is passed to the SDK unchanged
+     */
+    public static synchronized void initialize(Context context, String config, String comment) {
+        if (config == null) {
+            config = "";
+        }
+
+        // once initialized with a valid config, ignore an empty config and do not forward it to the SDK
+        if (isApproovEnabled() && config.isEmpty()) {
+            Log.d(TAG, "ApproovService already initialized with a valid config; ignoring empty configuration");
+            return;
+        }
+
+        // forward every non-empty config to the native SDK; the state is only changed after the SDK
+        // accepts it, so the current operating mode (protected or bypass) is kept on a failure
+        if (!config.isEmpty()) {
+            if (context == null) {
+                Log.e(TAG, "Approov initialization failed: null context");
+                return;
+            }
+            try {
+                boolean sdkInitialized = Approov.initialize(context.getApplicationContext(), config, "auto", comment);
+                if (!sdkInitialized) {
+                    // the SDK is already initialized with the same config, which is a success
+                    Log.d(TAG, "Approov SDK already initialized");
+                }
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                // a malformed config or a different config: log it and keep the current state, as 3.5.3
+                Log.e(TAG, "Approov initialization failed: " + e.getMessage());
+                return;
+            }
+            Approov.setUserProperty("approov-service-grpc/" + BuildConfig.APPROOV_SERVICE_VERSION);
+        }
+
+        // the SDK accepted the config (or this is empty config bypass mode), so reset the service layer
+        // state, including the service mutator, to its defaults
+        initialized = false;
+        approovConfigString = null;
+        proceedOnNetworkFail = false;
+        approovTokenHeader = APPROOV_TOKEN_HEADER;
+        approovTokenPrefix = APPROOV_TOKEN_PREFIX;
+        approovTraceIDHeader = APPROOV_TRACE_ID_HEADER;
+        bindingHeader = null;
+        useApproovStatusIfNoToken = false;
+        serviceMutator = ApproovServiceMutator.DEFAULT;
+        substitutionHeaders.clear();
+        exclusionURLRegexs.clear();
+        initialized = true;
+        approovConfigString = config;
+    }
 
     /**
      * Initializes the Approov service with an account configuration.
@@ -77,23 +161,47 @@ public class ApproovService {
      * @param context the Application context
      * @param config the configuration string, or empty for no SDK initialization
      */
-    public static synchronized void initialize(Context context, String config) {
-        // Check if we attempt to use a different configString
-        if (initialized && config != null && !config.isEmpty() && !config.equals(approovConfigString)) {
-            Log.e(TAG, "Attempting to initialize with different configuration");
-            return;
-        }
-        try {
-            if (config != null && config.length() != 0) {
-                Approov.initialize(context, config, "auto", null);
-                approovConfigString = config;
-            }
-            Approov.setUserProperty("approov-service-grpc");
-        } catch (IllegalArgumentException e) {
-            Log.e(TAG, "Approov initialization failed: " + e.getMessage());
-            return;
-        }
-        initialized = true;
+    public static void initialize(Context context, String config) {
+        // default uses null comment
+        initialize(context, config, null);
+    }
+
+    /**
+     * Indicates whether the service layer has been initialized.
+     *
+     * @return true if the service layer has been initialized, false otherwise
+     */
+    public static synchronized boolean isInitialized() {
+        return initialized;
+    }
+
+    /**
+     * Indicates whether Approov protection is enabled for this service layer
+     * instance. If initialization used an empty config string then the layer is
+     * initialized but Approov protection is bypassed.
+     *
+     * @return true if Approov protection is enabled, false otherwise
+     */
+    public static synchronized boolean isApproovEnabled() {
+        return initialized && (approovConfigString != null) && !approovConfigString.isEmpty();
+    }
+
+    /**
+     * Resets the ApproovService state for testing.
+     * This is a testing requirement and has no production use case.
+     */
+    static synchronized void resetForTesting() {
+        initialized = false;
+        approovConfigString = null;
+        proceedOnNetworkFail = false;
+        approovTokenHeader = APPROOV_TOKEN_HEADER;
+        approovTokenPrefix = APPROOV_TOKEN_PREFIX;
+        approovTraceIDHeader = APPROOV_TRACE_ID_HEADER;
+        bindingHeader = null;
+        useApproovStatusIfNoToken = false;
+        serviceMutator = ApproovServiceMutator.DEFAULT;
+        substitutionHeaders.clear();
+        exclusionURLRegexs.clear();
     }
 
     /**
@@ -104,10 +212,129 @@ public class ApproovService {
      * pins have been received via Approov, thus potentially opening the channel to a MitM.
      *
      * @param proceed is true if Approov networking fails should allow continuation
+     * @deprecated No longer used internally. Use {@link #setServiceMutator(ApproovServiceMutator)} to
+     *             customize the behavior on a networking failure. This method is now a no-op.
      */
+    @Deprecated
     public static synchronized void setProceedOnNetworkFail(boolean proceed) {
-        Log.d(TAG, "setProceedOnNetworkFail " + proceed);
-        proceedOnNetworkFail = proceed;
+        Log.d(TAG, "setProceedOnNetworkFail (deprecated no-op) " + proceed);
+    }
+
+    /**
+     * Gets whether the interceptor should proceed on networking failures.
+     *
+     * @return true if the interceptor should proceed on a networking failure
+     * @deprecated No longer used internally. Use {@link #setServiceMutator(ApproovServiceMutator)} to
+     *             customize the behavior on a networking failure.
+     */
+    @Deprecated
+    static synchronized boolean getProceedOnNetworkFail() {
+        return proceedOnNetworkFail;
+    }
+
+    /**
+     * Sets a custom service mutator that can override the default fail-closed interceptor behavior
+     * and the default attestation-result handling. Passing null restores the default mutator.
+     *
+     * @param mutator the mutator to install, or null to restore the default behavior
+     */
+    public static synchronized void setServiceMutator(ApproovServiceMutator mutator) {
+        Log.d(TAG, "setServiceMutator " + mutator);
+        serviceMutator = (mutator == null) ? ApproovServiceMutator.DEFAULT : mutator;
+    }
+
+    /**
+     * Gets the currently active service mutator.
+     *
+     * @return the active service mutator (never null)
+     */
+    public static synchronized ApproovServiceMutator getServiceMutator() {
+        return serviceMutator;
+    }
+
+    /**
+     * Sets the header that the optional Approov trace ID is added on. By default the trace ID is
+     * provided on "Approov-TraceID". Pass null to disable emission of the trace ID header.
+     *
+     * @param header the header on which to place the Approov trace ID, or null to disable
+     */
+    public static synchronized void setApproovTraceIDHeader(String header) {
+        Log.d(TAG, "setApproovTraceIDHeader " + header);
+        approovTraceIDHeader = header;
+    }
+
+    /**
+     * Gets the header on which the optional Approov trace ID is placed.
+     *
+     * @return the trace ID header name, or null if disabled
+     */
+    static synchronized String getApproovTraceIDHeader() {
+        return approovTraceIDHeader;
+    }
+
+    /**
+     * Sets whether the Approov fetch status string should be injected into the token header when a
+     * real Approov token cannot be obtained. This provides visibility to the backend into the reason
+     * a token was unavailable.
+     *
+     * @param shouldUse true to inject the fetch status when no token is available
+     */
+    public static synchronized void setUseApproovStatusIfNoToken(boolean shouldUse) {
+        Log.d(TAG, "setUseApproovStatusIfNoToken " + shouldUse);
+        useApproovStatusIfNoToken = shouldUse;
+    }
+
+    /**
+     * Gets whether the Approov fetch status string is injected into the token header when no real
+     * token is available.
+     *
+     * @return true if the fetch status is injected when no token is available
+     */
+    static synchronized boolean getUseApproovStatusIfNoToken() {
+        return useApproovStatusIfNoToken;
+    }
+
+    /**
+     * Adds an exclusion URL regular expression. Requests whose reconstructed URL matches the regex are
+     * forwarded by the interceptor without any Approov request mutation (no token, trace ID, message
+     * signing, or secure string substitution). Note that certificate pinning may still be applied.
+     *
+     * For gRPC, the reconstructed URL is "https://&lt;hostname&gt;&lt;path&gt;" when an RPC path is
+     * available, otherwise the bare hostname.
+     *
+     * @param urlRegex the regular expression to add
+     */
+    public static synchronized void addExclusionURLRegex(String urlRegex) {
+        if (urlRegex == null)
+            return;
+        try {
+            Pattern pattern = Pattern.compile(urlRegex);
+            exclusionURLRegexs.put(urlRegex, pattern);
+            Log.d(TAG, "addExclusionURLRegex " + urlRegex);
+        } catch (PatternSyntaxException e) {
+            Log.e(TAG, "addExclusionURLRegex " + urlRegex + " rejected, exclusion NOT added: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Removes an exclusion URL regular expression previously added using addExclusionURLRegex.
+     *
+     * @param urlRegex the regular expression to remove
+     */
+    public static synchronized void removeExclusionURLRegex(String urlRegex) {
+        if (urlRegex == null)
+            return;
+        Log.d(TAG, "removeExclusionURLRegex " + urlRegex);
+        exclusionURLRegexs.remove(urlRegex);
+    }
+
+    /**
+     * Gets a copy of the map of exclusion URL regexes, mapped to their compiled patterns.
+     *
+     * @return a snapshot map of exclusion regex strings to compiled patterns
+     */
+    static synchronized Map<String, Pattern> getExclusionURLRegexs() {
+        return new HashMap<>(exclusionURLRegexs);
     }
 
     /**
@@ -122,6 +349,9 @@ public class ApproovService {
      * @throws ApproovException if there was a problem
      */
     public static synchronized void setDevKey(String devKey) throws ApproovException {
+        if (!isApproovEnabled()) {
+            throw new ApproovException("setDevKey: SDK not initialized");
+        }
         try {
             Approov.setDevKey(devKey);
             Log.d(TAG, "setDevKey");
@@ -153,6 +383,8 @@ public class ApproovService {
                 substitutionHeaders.put(header, "");
             else
                 substitutionHeaders.put(header, requiredPrefix);
+        } else {
+            Log.e(TAG, "addSubstitutionHeader ignored: service layer not initialized (header " + header + ")");
         }
     }
 
@@ -167,13 +399,25 @@ public class ApproovService {
     }
 
     /**
-     * Prefetches an Approov token in the background to lower the effective latency of a subsequent token fetch or
-     * secure string fetch by starting the operation earlier so the subsequent fetch may be able to use cached data.
+     * Gets a copy of the map of substitution header names mapped to their required prefixes. A
+     * snapshot is returned (taken under the class lock) so that request processing can iterate it
+     * without risking a ConcurrentModificationException if initialize() clears the live map on
+     * another thread.
+     *
+     * @return a snapshot map of substitution header names to required prefixes
      */
+    static synchronized Map<String, String> getSubstitutionHeaders() {
+        return new HashMap<>(substitutionHeaders);
+    }
+
+    /**
+     * Prefetches an Approov token in the background.
+     *
+     * @deprecated Obsolete. The platform SDK manages prefetching automatically.
+     */
+    @Deprecated
     public static synchronized void prefetch() {
-        if (initialized)
-            // fetch an Approov token using a placeholder domain
-            Approov.fetchApproovToken(new PrefetchCallbackHandler(), "approov.io");
+        Log.i(TAG, "prefetch is obsolete and does nothing");
     }
 
     /**
@@ -188,6 +432,9 @@ public class ApproovService {
      * @throws ApproovException if there was a problem
      */
     public static void precheck() throws ApproovException {
+        if (!isApproovEnabled()) {
+            throw new ApproovException("precheck: SDK not initialized");
+        }
         // try and fetch a non-existent secure string in order to check for a rejection
         Approov.TokenFetchResult approovResults;
         try {
@@ -201,22 +448,8 @@ public class ApproovService {
             throw new ApproovException("IllegalArgument: " + e.getMessage());
         }
 
-        // process the returned Approov status
-        if (approovResults.getStatus() == Approov.TokenFetchStatus.REJECTED)
-            // if the request is rejected then we provide a special exception with additional information
-            throw new ApproovRejectionException("precheck: " + approovResults.getStatus().toString() + ": " +
-                    approovResults.getARC() + " " + approovResults.getRejectionReasons(),
-                    approovResults.getARC(), approovResults.getRejectionReasons());
-        else if ((approovResults.getStatus() == Approov.TokenFetchStatus.NO_NETWORK) ||
-                (approovResults.getStatus() == Approov.TokenFetchStatus.POOR_NETWORK) ||
-                (approovResults.getStatus() == Approov.TokenFetchStatus.MITM_DETECTED))
-            // we are unable to get the secure string due to network conditions so the request can
-            // be retried by the user later
-            throw new ApproovNetworkException("precheck: " + approovResults.getStatus().toString());
-        else if ((approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS) &&
-                (approovResults.getStatus() != Approov.TokenFetchStatus.UNKNOWN_KEY))
-            // we are unable to get the secure string due to a more permanent error
-            throw new ApproovException("precheck:" + approovResults.getStatus().toString());
+        // route the returned Approov status through the active service mutator
+        getServiceMutator().handlePrecheckResult(approovResults);
     }
 
     /**
@@ -229,7 +462,10 @@ public class ApproovService {
     public static synchronized void setApproovHeader(String header, String prefix) {
         Log.d(TAG, "setApproovHeader " + header + ", " + prefix);
         approovTokenHeader = header;
-        approovTokenPrefix = prefix;
+        // A null prefix is equivalent to no prefix (empty string). Storing null here would later
+        // concatenate the literal string "null" in front of the token in addApproov, producing a
+        // malformed header value. Normalise to "" exactly as addSubstitutionHeader does.
+        approovTokenPrefix = (prefix == null) ? "" : prefix;
     }
 
     /**
@@ -282,6 +518,9 @@ public class ApproovService {
      * @throws ApproovException if there was a problem
      */
     public static String getDeviceID() throws ApproovException {
+        if (!isApproovEnabled()) {
+            throw new ApproovException("getDeviceID: SDK not initialized");
+        }
         try {
             String deviceID = Approov.getDeviceID();
             Log.d(TAG, "getDeviceID: " + deviceID);
@@ -303,6 +542,9 @@ public class ApproovService {
      * @throws ApproovException if there was a problem
      */
     public static void setDataHashInToken(String data) throws ApproovException {
+        if (!isApproovEnabled()) {
+            throw new ApproovException("setDataHashInToken: SDK not initialized");
+        }
         try {
             Approov.setDataHashInToken(data);
             Log.d(TAG, "setDataHashInToken");
@@ -329,6 +571,9 @@ public class ApproovService {
      * @throws ApproovException if there was a problem
      */
     public static String fetchToken(String url) throws ApproovException {
+        if (!isApproovEnabled()) {
+            throw new ApproovException("fetchToken: SDK not initialized");
+        }
         // fetch the Approov token
         Approov.TokenFetchResult approovResults;
         try {
@@ -342,18 +587,10 @@ public class ApproovService {
             throw new ApproovException("IllegalArgument: " + e.getMessage());
         }
 
-        // process the status
-        if ((approovResults.getStatus() == Approov.TokenFetchStatus.NO_NETWORK) ||
-                (approovResults.getStatus() == Approov.TokenFetchStatus.POOR_NETWORK) ||
-                (approovResults.getStatus() == Approov.TokenFetchStatus.MITM_DETECTED))
-            // we are unable to get the token due to network conditions
-            throw new ApproovNetworkException("fetchToken: " + approovResults.getStatus().toString());
-        else if (approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS)
-            // we are unable to get the token due to a more permanent error
-            throw new ApproovException("fetchToken: " + approovResults.getStatus().toString());
-        else
-            // provide the Approov token result
-            return approovResults.getToken();
+        // route the returned Approov status through the active service mutator (throws on failure)
+        getServiceMutator().handleFetchTokenResult(approovResults);
+        // provide the Approov token result
+        return approovResults.getToken();
     }
 
     /**
@@ -368,21 +605,54 @@ public class ApproovService {
      * @param message is the message whose content is to be signed
      * @return String of the base64 encoded message signature
      * @throws ApproovException if there was a problem
+     * @deprecated Use {@link #getAccountMessageSignature(String)} or
+     *             {@link #getInstallMessageSignature(String)} instead.
      */
+    @Deprecated
     public static String getMessageSignature(String message) throws ApproovException {
-        try {
-            String signature = Approov.getMessageSignature(message);
-            Log.d(TAG, "getMessageSignature");
-            if (signature == null)
-                throw new ApproovException("no signature available");
-            return signature;
+        String signature = getAccountMessageSignature(message);
+        if (signature == null)
+            throw new ApproovException("getMessageSignature: no signature available");
+        return signature;
+    }
+
+    /**
+     * Gets the account message signature for the given message. This uses an account specific message
+     * signing key that is transmitted to the SDK after a successful fetch if the facility is enabled
+     * for the account. Returns null if no signature is available (no prior fetch, the feature is not
+     * enabled, or the service layer is in bypass mode). Note that if the attestation failed then the
+     * signing key provided is actually random so that the signature will be incorrect. An Approov
+     * token should always be included in the message being signed and sent alongside this signature
+     * to prevent replay attacks.
+     *
+     * @param message is the message whose content is to be signed
+     * @return String of the base64 encoded message signature, or null if none is available
+     */
+    public static String getAccountMessageSignature(String message) {
+        if (!isApproovEnabled()) {
+            Log.e(TAG, "getAccountMessageSignature: SDK not initialized");
+            return null;
         }
-        catch (IllegalStateException e) {
-            throw new ApproovException("IllegalState: " + e.getMessage());
+        Log.d(TAG, "getAccountMessageSignature");
+        return Approov.getMessageSignature(message);
+    }
+
+    /**
+     * Gets the install message signature for the given message. This uses an install specific signing
+     * key. Returns null if no signature is available (for example key pair generation is not supported
+     * on the device) or if the service layer is in bypass mode. An Approov token containing the public
+     * key should be included in the message being signed and sent alongside this signature.
+     *
+     * @param message is the message whose content is to be signed
+     * @return String of the base64 encoded ASN.1 DER signature, or null if none is available
+     */
+    public static String getInstallMessageSignature(String message) {
+        if (!isApproovEnabled()) {
+            Log.e(TAG, "getInstallMessageSignature: SDK not initialized");
+            return null;
         }
-        catch (IllegalArgumentException e) {
-            throw new ApproovException("IllegalArgument: " + e.getMessage());
-        }
+        Log.d(TAG, "getInstallMessageSignature");
+        return Approov.getInstallMessageSignature(message);
     }
 
     /**
@@ -402,6 +672,9 @@ public class ApproovService {
      * @throws ApproovException if there was a problem
      */
     public static String fetchSecureString(String key, String newDef) throws ApproovException {
+        if (!isApproovEnabled()) {
+            throw new ApproovException("fetchSecureString: SDK not initialized");
+        }
         // determine the type of operation as the values themselves cannot be logged
         String type = "lookup";
         if (newDef != null)
@@ -420,25 +693,8 @@ public class ApproovService {
             throw new ApproovException("IllegalArgument: " + e.getMessage());
         }
 
-        // process the returned Approov status
-        if (approovResults.getStatus() == Approov.TokenFetchStatus.REJECTED)
-            // if the request is rejected then we provide a special exception with additional information
-            throw new ApproovRejectionException("fetchSecureString " + type + " for " + key + ": " +
-                    approovResults.getStatus().toString() + ": " + approovResults.getARC() +
-                    " " + approovResults.getRejectionReasons(),
-                    approovResults.getARC(), approovResults.getRejectionReasons());
-        else if ((approovResults.getStatus() == Approov.TokenFetchStatus.NO_NETWORK) ||
-                (approovResults.getStatus() == Approov.TokenFetchStatus.POOR_NETWORK) ||
-                (approovResults.getStatus() == Approov.TokenFetchStatus.MITM_DETECTED))
-            // we are unable to get the secure string due to network conditions so the request can
-            // be retried by the user later
-            throw new ApproovNetworkException("fetchSecureString " + type + " for " + key + ":" +
-                    approovResults.getStatus().toString());
-        else if ((approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS) &&
-                (approovResults.getStatus() != Approov.TokenFetchStatus.UNKNOWN_KEY))
-            // we are unable to get the secure string due to a more permanent error
-            throw new ApproovException("fetchSecureString " + type + " for " + key + ":" +
-                    approovResults.getStatus().toString());
+        // route the returned Approov status through the active service mutator (throws on failure)
+        getServiceMutator().handleFetchSecureStringResult(approovResults, type, key);
 
         return approovResults.getSecureString();
     }
@@ -455,6 +711,9 @@ public class ApproovService {
      * @throws ApproovException if there was a problem
      */
     public static String fetchCustomJWT(String payload) throws ApproovException {
+        if (!isApproovEnabled()) {
+            throw new ApproovException("fetchCustomJWT: SDK not initialized");
+        }
         // fetch the custom JWT catching any exceptions the SDK might throw
         Approov.TokenFetchResult approovResults;
         try {
@@ -468,21 +727,8 @@ public class ApproovService {
             throw new ApproovException("IllegalArgument: " + e.getMessage());
         }
 
-        // process the returned Approov status
-        if (approovResults.getStatus() == Approov.TokenFetchStatus.REJECTED)
-            // if the request is rejected then we provide a special exception with additional information
-            throw new ApproovRejectionException("fetchCustomJWT: "+ approovResults.getStatus().toString() + ": " +
-                    approovResults.getARC() +  " " + approovResults.getRejectionReasons(),
-                    approovResults.getARC(), approovResults.getRejectionReasons());
-        else if ((approovResults.getStatus() == Approov.TokenFetchStatus.NO_NETWORK) ||
-                (approovResults.getStatus() == Approov.TokenFetchStatus.POOR_NETWORK) ||
-                (approovResults.getStatus() == Approov.TokenFetchStatus.MITM_DETECTED))
-            // we are unable to get the custom JWT due to network conditions so the request can
-            // be retried by the user later
-            throw new ApproovNetworkException("fetchCustomJWT: " + approovResults.getStatus().toString());
-        else if (approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS)
-            // we are unable to get the custom JWT due to a more permanent error
-            throw new ApproovException("fetchCustomJWT: " + approovResults.getStatus().toString());
+        // route the returned Approov status through the active service mutator (throws on failure)
+        getServiceMutator().handleFetchCustomJWTResult(approovResults);
 
         return approovResults.getToken();
     }
@@ -494,11 +740,48 @@ public class ApproovService {
      *
      * @param host the host for which to fetch the Approov token
      * @param headers the headers to which to add the Approov token
+     * @deprecated Use {@link #addApproov(String, String, Metadata)} which threads the RPC path
+     *             through to message signing and exclusion matching.
      */
+    @Deprecated
     static void addApproov(String host, Metadata headers) throws ApproovException {
+        addApproov(host, null, headers);
+    }
+
+    /**
+     * Adds a header with an Approov token to the given metadata and may also substitute header values
+     * to hold secure string secrets, add a trace ID header, and run any configured message signing.
+     * The request is routed through the active {@link ApproovServiceMutator}, which decides at each
+     * step (exclusion, token fetch, header substitution, processed-request hook) how to proceed and
+     * applies the cross-platform fail-closed/fail-open semantics. The metadata is mutated in place.
+     *
+     * gRPC carries no URL query string or accessible body at the interceptor layer, so only the host,
+     * the optional RPC path and the header-based mutations are processed.
+     *
+     * @param host the host for which to fetch the Approov token
+     * @param path the RPC path ("/package.Service/Method") or null if unavailable
+     * @param headers the metadata to which to add the Approov token (mutated in place)
+     * @throws ApproovException if it is not possible to obtain or apply the required artifacts
+     */
+    static void addApproov(String host, String path, Metadata headers) throws ApproovException {
         // throw if we couldn't initialize the SDK
         if (!initialized) {
             throw new ApproovException("Approov not initialized");
+        }
+
+        // Bypass if Approov is not enabled - forward the request unmodified
+        if (!isApproovEnabled()) {
+            return;
+        }
+
+        ApproovServiceMutator mutator = getServiceMutator();
+        ApproovServiceMutator.ApproovRequest request = new ApproovServiceMutator.ApproovRequest(host, path, headers);
+        ApproovRequestMutations changes = new ApproovRequestMutations();
+
+        // Exclusion check: an excluded request is forwarded without any mutation.
+        if (!mutator.handleInterceptorShouldProcessRequest(request)) {
+            Log.i(TAG, "Excluded, forwarding unmodified: " + host);
+            return;
         }
 
         // Update the data hash based on any token binding header if it is available
@@ -508,6 +791,7 @@ public class ApproovService {
             if (headerValue != null)
                 Approov.setDataHashInToken(headerValue);
         }
+
         // Request an Approov token for the domain
         Approov.TokenFetchResult approovResults = Approov.fetchApproovTokenAndWait(host);
 
@@ -516,67 +800,77 @@ public class ApproovService {
         // will appear here to determine why a request is being rejected)
         Log.i(TAG, "Token for " + host + ": " + approovResults.getLoggableToken());
 
-        // check the status of the Approov token fetch
-        if (approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS) {
-            // successfully obtained a token so add the token to the metadata (i.e. headers)
-            String token = approovResults.getToken();
-            headers.put(Metadata.Key.of(ApproovService.getApproovHeader(), Metadata.ASCII_STRING_MARSHALLER),
-                    ApproovService.getApproovPrefix() + token);
-        } else if ((approovResults.getStatus() == Approov.TokenFetchStatus.NO_NETWORK) ||
-                (approovResults.getStatus() == Approov.TokenFetchStatus.POOR_NETWORK) ||
-                (approovResults.getStatus() == Approov.TokenFetchStatus.MITM_DETECTED)) {
-            // we are unable to get an Approov token due to network conditions so the request can
-            // be retried by the user later - unless overridden
-            if (!proceedOnNetworkFail)
-                throw new ApproovNetworkException("Approov token fetch for " + host + ": " + approovResults.getStatus().toString());
-        } else if (approovResults.getStatus() != Approov.TokenFetchStatus.NO_APPROOV_SERVICE &&
-                approovResults.getStatus() != Approov.TokenFetchStatus.UNKNOWN_URL &&
-                approovResults.getStatus() != Approov.TokenFetchStatus.UNPROTECTED_URL) {
-            // we have failed to get an Approov token with a more serious permanent error
-            throw new ApproovException("Approov token fetch for " + host + ": " + approovResults.getStatus().toString());
+        // route the token fetch status through the active service mutator. If it returns false the
+        // request is forwarded without a token (e.g. unprotected/unknown URL); a failure throws. An
+        // unprotected URL (an API added with -noApproovToken) still gets its header substitutions.
+        boolean addToken = mutator.handleInterceptorFetchTokenResult(approovResults, host);
+        if (!addToken && (approovResults.getStatus() != Approov.TokenFetchStatus.UNPROTECTED_URL)) {
+            return;
         }
 
-        // we only continue additional processing if we had a valid status from Approov, to prevent additional delays
-        // by trying to fetch from Approov again and this also protects against header substitutions in domains not
-        // protected by Approov and therefore potential subject to a MitM
-        if ((approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS) &&
-                (approovResults.getStatus() != Approov.TokenFetchStatus.UNPROTECTED_URL))
-            return;
+        if (addToken) {
+            // add the Approov token header, or the fetch status if no token is available and the
+            // app asked for that with setUseApproovStatusIfNoToken
+            String tokenHeaderKey = getApproovHeader();
+            String tokenPrefix = getApproovPrefix();
+            String token = approovResults.getToken();
+            String tokenHeaderValue;
+            if ((token == null || token.isEmpty()) && getUseApproovStatusIfNoToken()) {
+                tokenHeaderValue = tokenPrefix + approovResults.getStatus().toString();
+            } else {
+                tokenHeaderValue = tokenPrefix + (token == null ? "" : token);
+            }
+            headers.put(Metadata.Key.of(tokenHeaderKey, Metadata.ASCII_STRING_MARSHALLER), tokenHeaderValue);
+            changes.setTokenHeaderKey(tokenHeaderKey);
 
-        // we now deal with any header substitutions, which may require further fetches but these
-        // should be using cached results
-        for (Map.Entry<String, String> entry: substitutionHeaders.entrySet()) {
+            // add the trace ID header if a header name is set and the SDK gives a trace ID; an empty
+            // header is not sent, because message signing cannot cover an empty header value
+            String traceIDHeaderKey = getApproovTraceIDHeader();
+            String traceID = approovResults.getTraceID();
+            if ((traceIDHeaderKey != null) && !traceIDHeaderKey.isEmpty() && (traceID != null) && !traceID.isEmpty()) {
+                headers.put(Metadata.Key.of(traceIDHeaderKey, Metadata.ASCII_STRING_MARSHALLER), traceID);
+                changes.setTraceIDHeaderKey(traceIDHeaderKey);
+            }
+        }
+
+        // deal with any header substitutions, which may require further fetches but these should be
+        // using cached results
+        List<String> substitutedHeaders = new ArrayList<>();
+        Map<Metadata.Key<String>, String> finalSubstitutedHeaderValues = new HashMap<>();
+        for (Map.Entry<String, String> entry : getSubstitutionHeaders().entrySet()) {
             String header = entry.getKey();
             String prefix = entry.getValue();
-            String value = headers.get(Metadata.Key.of(header, Metadata.ASCII_STRING_MARSHALLER));
+            Metadata.Key<String> key = Metadata.Key.of(header, Metadata.ASCII_STRING_MARSHALLER);
+            String value = headers.get(key);
             if ((value != null) && value.startsWith(prefix) && (value.length() > prefix.length())) {
                 approovResults = Approov.fetchSecureStringAndWait(value.substring(prefix.length()), null);
                 Log.d(TAG, "Substituting header: " + header + ", " + approovResults.getStatus().toString());
-                if (approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS) {
-                    // perform the header substitution
-                    headers.put(Metadata.Key.of(header, Metadata.ASCII_STRING_MARSHALLER),
-                            prefix + approovResults.getSecureString());
+                if (mutator.handleInterceptorHeaderSubstitutionResult(approovResults, header)) {
+                    String secureString = approovResults.getSecureString();
+                    // if the secure string is empty then the original placeholder stays in place
+                    if (secureString != null && !secureString.isEmpty()) {
+                        String substitutedValue = prefix + secureString;
+                        headers.removeAll(key);
+                        headers.put(key, substitutedValue);
+                        finalSubstitutedHeaderValues.put(key, substitutedValue);
+                        substitutedHeaders.add(header);
+                    }
                 }
-                else if (approovResults.getStatus() == Approov.TokenFetchStatus.REJECTED)
-                    // if the request is rejected then we provide a special exception with additional information
-                    throw new ApproovRejectionException("Header substitution for " + header + ": " +
-                            approovResults.getStatus().toString() + ": " + approovResults.getARC() +
-                            " " + approovResults.getRejectionReasons(),
-                            approovResults.getARC(), approovResults.getRejectionReasons());
-                else if ((approovResults.getStatus() == Approov.TokenFetchStatus.NO_NETWORK) ||
-                        (approovResults.getStatus() == Approov.TokenFetchStatus.POOR_NETWORK) ||
-                        (approovResults.getStatus() == Approov.TokenFetchStatus.MITM_DETECTED)) {
-                    // we are unable to get the secure string due to network conditions so the request can
-                    // be retried by the user later - unless overridden
-                    if (!proceedOnNetworkFail)
-                        throw new ApproovNetworkException("Header substitution for " + header + ": " +
-                                approovResults.getStatus().toString());
-                }
-                else if (approovResults.getStatus() != Approov.TokenFetchStatus.UNKNOWN_KEY)
-                    // we have failed to get a secure string with a more serious permanent error
-                    throw new ApproovException("Header substitution for " + header + ": " +
-                            approovResults.getStatus().toString());
             }
+        }
+        if (!substitutedHeaders.isEmpty()) {
+            changes.setSubstitutionHeaderKeys(substitutedHeaders);
+        }
+
+        // call the processed-request hook for any final modifications (e.g. message signing). gRPC
+        // mutates the metadata in place, so the returned request carries the same Metadata instance.
+        mutator.handleInterceptorProcessedRequest(request, changes);
+
+        // Reassert substituted headers as single-valued after all mutation hooks.
+        for (Map.Entry<Metadata.Key<String>, String> entry : finalSubstitutedHeaderValues.entrySet()) {
+            Metadata.Key<String> key = entry.getKey();
+            headers.removeAll(key);
+            headers.put(key, entry.getValue());
         }
     }
 
@@ -591,6 +885,8 @@ public class ApproovService {
     static Set<String> getPins(String hostname) {
         // extract the set of valid pins for the hostname
         Set<String> pins = new HashSet<>();
+        if (!isApproovEnabled())
+            return pins;
         @SuppressWarnings("unchecked")
         Map<String, List<String>> allPins = Approov.getPins("public-key-sha256");
         List<String> hostPins = allPins.get(hostname);
@@ -613,6 +909,10 @@ public class ApproovService {
      * @return String ARC from last attestation request or empty string if network unavailable
      */
     public static String getLastARC() {
+        if (!isApproovEnabled()) {
+            Log.i(TAG, "ApproovService: ARC code unavailable (SDK not initialized)");
+            return "";
+        }
         // Get the dynamic pins from Approov
         Map<String, List<String>> approovPins = Approov.getPins("public-key-sha256");
         if (approovPins == null || approovPins.isEmpty()) {
@@ -660,6 +960,9 @@ public class ApproovService {
      * @throws ApproovException if the attrs parameter is invalid or the SDK is not initialized
      */
     public static void setInstallAttrsInToken(String attrs) throws ApproovException {
+        if (!isApproovEnabled()) {
+            throw new ApproovException("setInstallAttrsInToken: SDK not initialized");
+        }
         try {
             Approov.setInstallAttrsInToken(attrs);
             Log.d(TAG, "setInstallAttrsInToken");
@@ -672,20 +975,4 @@ public class ApproovService {
         }
     }
 
-}
-
-// Callback handler for prefetching. We simply log as we don't need the result itself, as it will be returned as a
-// cached value on a subsequent token fetch.
-final class PrefetchCallbackHandler implements Approov.TokenFetchCallback {
-    /** logging tag */
-    private static final String TAG = "ApproovPrefetch";
-
-    @Override
-    public void approovCallback(Approov.TokenFetchResult result) {
-        if ((result.getStatus() == Approov.TokenFetchStatus.SUCCESS) ||
-                (result.getStatus() == Approov.TokenFetchStatus.UNKNOWN_URL))
-            Log.d(TAG, "Prefetch success");
-        else
-            Log.e(TAG, "Prefetch failure: " + result.getStatus().toString());
-    }
 }

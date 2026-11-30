@@ -22,9 +22,10 @@ import io.grpc.CallOptions;
 import io.grpc.Channel;
 import io.grpc.ClientCall;
 import io.grpc.ClientInterceptor;
-import io.grpc.ForwardingClientCall.SimpleForwardingClientCall;
+import io.grpc.ClientInterceptors.CheckedForwardingClientCall;
 import io.grpc.Metadata;
 import io.grpc.MethodDescriptor;
+import io.grpc.Status;
 import io.grpc.internal.GrpcUtil;
 
 public class ApproovClientInterceptor implements ClientInterceptor {
@@ -54,7 +55,10 @@ public class ApproovClientInterceptor implements ClientInterceptor {
     public <ReqT, RespT> ClientCall<ReqT, RespT> interceptCall(
             MethodDescriptor<ReqT, RespT> method,
             CallOptions callOptions, Channel next) {
-        return new ApproovClientCall<>(next.newCall(method, callOptions));
+        // capture the RPC path ("/package.Service/Method") so it can be threaded through to message
+        // signing (@path / @target-uri derived components) and exclusion URL matching
+        String path = "/" + method.getFullMethodName();
+        return new ApproovClientCall<>(next.newCall(method, callOptions), path);
     }
 
     /**
@@ -62,21 +66,25 @@ public class ApproovClientInterceptor implements ClientInterceptor {
      * are configured to be Approov protected.
      * Note that an invocation of start may cause an Approov token to be fetched over the network.
      */
-    private final class ApproovClientCall<ReqT, RespT> extends SimpleForwardingClientCall<ReqT, RespT> {
+    private final class ApproovClientCall<ReqT, RespT> extends CheckedForwardingClientCall<ReqT, RespT> {
+
+        /** RPC path ("/package.Service/Method") threaded through for signing and exclusion matching */
+        private final String path;
 
         // Non private to avoid synthetic class
-        ApproovClientCall(ClientCall<ReqT, RespT> call) {
+        ApproovClientCall(ClientCall<ReqT, RespT> call, String path) {
             super(call);
+            this.path = path;
         }
 
         @Override
-        public void start(Listener<RespT> responseListener, Metadata headers) {
+        protected void checkedStart(Listener<RespT> responseListener, Metadata headers) throws Exception {
             try {
-                ApproovService.addApproov(host, headers);
-                super.start(responseListener, headers);
-            } catch (Exception e) {
-                super.cancel(null, e);
+                ApproovService.addApproov(host, path, headers);
+            } catch (ApproovNetworkException e) {
+                throw Status.UNAVAILABLE.withDescription(e.getMessage()).withCause(e).asException();
             }
+            delegate().start(responseListener, headers);
         }
     }
 
