@@ -113,7 +113,6 @@ dependencies {
     implementation files(relocatedTinkJar)
     implementation 'androidx.annotation:annotation-jvm:1.9.1'
     testImplementation 'junit:junit:4.13.2'
-    testImplementation "io.grpc:grpc-stub:${grpcVersion}"
     if (findProject(':approov-sdk') != null) {
         testImplementation project(':approov-sdk')
     }
