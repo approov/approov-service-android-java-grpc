@@ -84,6 +84,7 @@ dependencies {
     // Testing dependencies: Robolectric, JUnit, and JSON helper classes.
     // These are testing requirements and have no production dependency at all.
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'io.grpc:grpc-stub:1.60.0'
     testImplementation 'org.robolectric:robolectric:4.11.1'
     testImplementation 'org.json:json:20231013'
     testImplementation 'androidx.test:core:1.6.1'

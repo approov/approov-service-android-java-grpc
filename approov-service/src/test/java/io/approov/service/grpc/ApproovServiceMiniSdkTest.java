@@ -4,7 +4,16 @@ import android.content.Context;
 import androidx.test.core.app.ApplicationProvider;
 import com.criticalblue.minisdk.testing.AttesterProxyController;
 import com.criticalblue.approovsdk.Approov;
+import io.grpc.CallOptions;
+import io.grpc.Channel;
+import io.grpc.ClientCall;
+import io.grpc.ClientInterceptors;
+import io.grpc.ManagedChannel;
 import io.grpc.Metadata;
+import io.grpc.MethodDescriptor;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
+import io.grpc.stub.ClientCalls;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -13,11 +22,15 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.util.UUID;
 import java.util.Base64;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 
@@ -135,6 +148,49 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testPrecheckTreatsUnknownKeyAsSuccess() throws Exception {
         ApproovService.precheck();
+    }
+
+    @Test
+    public void testGrpcStubReceivesApproovNetworkFailure() {
+        initializeWithProtectedHost();
+        ApproovService.setProceedOnNetworkFail(true);
+        AttesterProxyController.setNextAttestationDirectiveJson(
+            "{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_NETWORK\"}}");
+
+        MethodDescriptor.Marshaller<byte[]> marshaller = new MethodDescriptor.Marshaller<byte[]>() {
+            @Override
+            public InputStream stream(byte[] value) {
+                return new ByteArrayInputStream(value);
+            }
+
+            @Override
+            public byte[] parse(InputStream stream) {
+                throw new AssertionError("A locally rejected RPC cannot receive a response");
+            }
+        };
+        MethodDescriptor<byte[], byte[]> method = MethodDescriptor.<byte[], byte[]>newBuilder()
+            .setType(MethodDescriptor.MethodType.UNARY)
+            .setFullMethodName("pkg.Service/Method")
+            .setRequestMarshaller(marshaller)
+            .setResponseMarshaller(marshaller)
+            .build();
+        ManagedChannel channel = ApproovChannelBuilder.forAddress("localhost", 1)
+            .overrideAuthority(targetHost)
+            .build();
+        try {
+            Channel intercepted = ClientInterceptors.intercept(channel, new ApproovClientInterceptor(channel));
+            ClientCall<byte[], byte[]> call = intercepted.newCall(method, CallOptions.DEFAULT);
+            ExecutionException failure = assertThrows(ExecutionException.class,
+                () -> ClientCalls.futureUnaryCall(call, new byte[0]).get(2, TimeUnit.SECONDS));
+
+            assertTrue(failure.getCause() instanceof StatusRuntimeException);
+            Status status = ((StatusRuntimeException) failure.getCause()).getStatus();
+            assertEquals(Status.Code.UNAVAILABLE, status.getCode());
+            assertTrue(status.getCause() instanceof ApproovNetworkException);
+            assertTrue(status.getDescription().endsWith("NO_NETWORK"));
+        } finally {
+            channel.shutdownNow();
+        }
     }
 
     @Test

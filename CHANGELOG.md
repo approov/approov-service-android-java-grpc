@@ -27,7 +27,7 @@ Entries marked **Breaking** need a source change.
 - In bypass mode (empty config), `setDevKey`, `precheck`, `getDeviceID`, `setDataHashInToken`, `fetchToken`, `fetchSecureString`, `fetchCustomJWT` and `setInstallAttrsInToken` throw `ApproovException` with the message `<method>: SDK not initialized`. `getLastARC` returns `""`, and `getAccountMessageSignature` and `getInstallMessageSignature` return `null`.
 
 ### Deprecated
-- **Breaking:** `setProceedOnNetworkFail` is now a no-op. In 3.5.3, `setProceedOnNetworkFail(true)` let a request continue without a token after a networking failure. Now the request fails with `ApproovNetworkException`. To continue, call `setUseApproovStatusIfNoToken(true)`, which sends the fetch status in the token header, or install your own `ApproovServiceMutator` with `setServiceMutator`.
+- **Breaking:** `setProceedOnNetworkFail` is now a no-op. In 3.5.3, `setProceedOnNetworkFail(true)` let a request continue without a token after a networking failure. Now the gRPC call fails with status `UNAVAILABLE` and an `ApproovNetworkException` cause. To continue, call `setUseApproovStatusIfNoToken(true)`, which sends the fetch status in the token header, or install your own `ApproovServiceMutator` with `setServiceMutator`.
 - `prefetch()` is now a no-op. The SDK manages prefetching itself.
 - `getMessageSignature` is deprecated in favor of `getAccountMessageSignature` / `getInstallMessageSignature`; it now delegates to `getAccountMessageSignature`.
 

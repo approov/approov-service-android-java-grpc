@@ -22,9 +22,10 @@ import io.grpc.CallOptions;
 import io.grpc.Channel;
 import io.grpc.ClientCall;
 import io.grpc.ClientInterceptor;
-import io.grpc.ForwardingClientCall.SimpleForwardingClientCall;
+import io.grpc.ClientInterceptors.CheckedForwardingClientCall;
 import io.grpc.Metadata;
 import io.grpc.MethodDescriptor;
+import io.grpc.Status;
 import io.grpc.internal.GrpcUtil;
 
 public class ApproovClientInterceptor implements ClientInterceptor {
@@ -65,7 +66,7 @@ public class ApproovClientInterceptor implements ClientInterceptor {
      * are configured to be Approov protected.
      * Note that an invocation of start may cause an Approov token to be fetched over the network.
      */
-    private final class ApproovClientCall<ReqT, RespT> extends SimpleForwardingClientCall<ReqT, RespT> {
+    private final class ApproovClientCall<ReqT, RespT> extends CheckedForwardingClientCall<ReqT, RespT> {
 
         /** RPC path ("/package.Service/Method") threaded through for signing and exclusion matching */
         private final String path;
@@ -77,13 +78,13 @@ public class ApproovClientInterceptor implements ClientInterceptor {
         }
 
         @Override
-        public void start(Listener<RespT> responseListener, Metadata headers) {
+        protected void checkedStart(Listener<RespT> responseListener, Metadata headers) throws Exception {
             try {
                 ApproovService.addApproov(host, path, headers);
-                super.start(responseListener, headers);
-            } catch (Exception e) {
-                super.cancel(null, e);
+            } catch (ApproovNetworkException e) {
+                throw Status.UNAVAILABLE.withDescription(e.getMessage()).withCause(e).asException();
             }
+            delegate().start(responseListener, headers);
         }
     }
 
