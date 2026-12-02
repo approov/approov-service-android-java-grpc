@@ -157,12 +157,16 @@ public class TokenBindingAtomicity370Test extends RequestPathTestBase {
         // neither call carries the binding header: the fetches are not serialized, so both are
         // inside the SDK at the same time
         CountDownLatch bothInside = new CountDownLatch(2);
+        // a fetch sees the other one inside only if its wait ends before the timeout; serialized fetches make
+        // the first wait time out, so the count of waits that saw both inside stays below two
+        AtomicInteger sawBothInside = new AtomicInteger();
         sdk = RecordingSdk.install(new RecordingSdk() {
             @Override
             public Approov.TokenFetchResult fetchApproovTokenAndWait(String url) {
                 bothInside.countDown();
                 try {
-                    bothInside.await(2, TimeUnit.SECONDS);
+                    if (bothInside.await(2, TimeUnit.SECONDS))
+                        sawBothInside.incrementAndGet();
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
@@ -170,7 +174,7 @@ public class TokenBindingAtomicity370Test extends RequestPathTestBase {
             }
         });
         sendConcurrently(null, null);
-        assertEquals("the unbound fetches overlapped", 0, bothInside.getCount());
+        assertEquals("the unbound fetches did not overlap", 2, sawBothInside.get());
     }
 
     @Test
