@@ -4,7 +4,7 @@ All notable changes to this package will be documented in this file.
 
 The format is based on Keep a Changelog and this project adheres to Semantic Versioning.
 
-## [3.7.0] - YYYY-MM-DD
+## [3.7.0] - 2026-12-02
 
 Entries marked **Breaking** need a source change. This entry lists the changes since 3.5.4. See [Upgrading from 3.5.x](README.md#upgrading-from-35x).
 
