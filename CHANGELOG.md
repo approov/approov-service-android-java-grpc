@@ -23,6 +23,7 @@ Entries marked **Breaking** need a source change. This entry lists the changes s
 - **Breaking:** A call without TLS gets no Approov protection. The SDK gets an `http://` URL for it and gives `BAD_URL` for your API domains. Under `CLOSE_FAILURE` the call fails with status `UNAVAILABLE`. Under `ALWAYS_PROCEED` it goes out with no token, trace header, secure string or signature. Use a TLS channel for your API domains.
 - The package depends on Approov SDK 3.7.0, where 3.5.4 depended on 3.5.3.
 - The install signature is converted from DER with Google Tink 1.23.0, in place of the package's own parser. Tink is bundled in the AAR and relocated, so the published POM adds no dependency.
+- A call made before `initialize` goes out without Approov processing, as in bypass mode. 3.5.4 failed the call with `ApproovException("Approov not initialized")`.
 - Each call that the package fails is closed with status `UNAVAILABLE` and the `ApproovException` as its cause, and is not sent. 3.5.4 used `UNAVAILABLE` only for a network failure, and `UNKNOWN` for all other failures.
 - A `RuntimeException` from a service mutator hook fails the call with an `ApproovException` that has the original as its cause. In 3.5.4 the call failed with status `UNKNOWN` and the `RuntimeException` as its cause.
 - A failed token fetch only affects calls to your Approov API domains, the hosts in your pin set. Calls to other hosts are sent untouched.

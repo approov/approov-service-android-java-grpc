@@ -26,8 +26,9 @@ import io.grpc.SecurityLevel;
 import io.grpc.Status;
 
 /**
- * Checks that a call the interceptor fails is failed by its call credentials with UNAVAILABLE and the
- * Approov exception as its cause, so gRPC never creates its stream and no metadata leaves the device.
+ * Checks that the call credentials of a call made before initialize apply the metadata and never fail it, so the
+ * call goes out without Approov processing (spec 5.7(f)). CallFailureTransport370Test checks that a call the
+ * interceptor fails after initialize is closed with UNAVAILABLE and never reaches the server.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
@@ -154,7 +155,7 @@ public class InterceptorFailureTest {
     }
 
     @Test
-    public void callBeforeInitializeIsFailedWithTheCause() {
+    public void callBeforeInitializeIsAppliedUntouched() {
         RecordingChannel channel = new RecordingChannel();
         ClientCall<String, String> call = new ApproovClientInterceptor(channel)
                 .interceptCall(METHOD, CallOptions.DEFAULT, channel);
@@ -167,11 +168,8 @@ public class InterceptorFailureTest {
         RecordingApplier applier = new RecordingApplier();
         credentials.applyRequestMetadata(TLS_REQUEST, Runnable::run, applier);
 
-        // the stream fails with UNAVAILABLE and the Approov exception as its cause
-        assertEquals(1, applier.fails);
-        assertEquals(0, applier.applies);
-        assertEquals(Status.Code.UNAVAILABLE, applier.failure.getCode());
-        assertTrue(applier.failure.getCause() instanceof ApproovException);
-        assertFalse(channel.call.messageSent);
+        // spec 5.7(f): the call goes out without Approov processing, so the credentials apply and never fail
+        assertEquals(0, applier.fails);
+        assertEquals(1, applier.applies);
     }
 }

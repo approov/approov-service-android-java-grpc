@@ -3,6 +3,7 @@ package io.approov.service.grpc;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import androidx.test.core.app.ApplicationProvider;
@@ -264,13 +265,15 @@ public class PlaintextCallTest {
     }
 
     @Test
-    public void aFailedCallIsClosedUnavailableAndNeverReachesTheServer() throws Exception {
+    public void aCallBeforeInitializeReachesTheServerUntouched() throws Exception {
         startPlaintext();
-        // not initialized, so the package fails the call
-        Status status = call(CallOptions.DEFAULT, new Metadata());
-        assertEquals(String.valueOf(status), Status.Code.UNAVAILABLE, status.getCode());
-        assertNotNull(status.getCause());
-        assertTrue(String.valueOf(status.getCause()), status.getCause() instanceof ApproovException);
-        assertEquals(0, received.size());
+        // spec 5.7(f): not initialized, so the call goes out without Approov processing
+        Metadata headers = new Metadata();
+        headers.put(APP_HEADER, "one");
+        Status status = call(CallOptions.DEFAULT, headers);
+        assertEquals(String.valueOf(status), Status.Code.OK, status.getCode());
+        assertEquals(1, received.size());
+        assertEquals("one", received.get(0).get(APP_HEADER));
+        assertNull(received.get(0).get(Metadata.Key.of("approov-token", Metadata.ASCII_STRING_MARSHALLER)));
     }
 }

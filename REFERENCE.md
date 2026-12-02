@@ -32,7 +32,7 @@ A connection that fails the [connection validation](ADVANCED.md#connection-valid
 
 The direct methods (`precheck`, `fetchToken`, `fetchSecureString`, `fetchCustomJWT` and so on) return a value to your code. They report a failure with the exceptions described below.
 
-Before `initialize`, a call through the interceptor fails with `ApproovException("Approov not initialized")`. In [bypass mode](ADVANCED.md#bypass-initialization), a call goes out without any Approov processing.
+Before `initialize`, and in [bypass mode](ADVANCED.md#bypass-initialization), a call through the interceptor goes out without any Approov processing.
 
 Many methods throw an `ApproovException` when there is a problem. It is an `IOException`, so it is a checked exception, and `getMessage()` gives a description. It has these subclasses:
 

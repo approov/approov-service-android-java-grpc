@@ -45,7 +45,7 @@ gRPC sends metadata names in lowercase, so your backend receives `Approov-Token`
 
 ## What happens by default
 
-For every call it processes, the `ApproovClientInterceptor` fetches an Approov token for the host of the channel. It does not process a call in [bypass mode](#bypass-initialization) or a call to an [excluded URL](#excluding-urls). Before `initialize`, it fails the call. It then applies the decisions of the installed [service mutator](#service-mutators). The package provides three standard ones:
+For every call it processes, the `ApproovClientInterceptor` fetches an Approov token for the host of the channel. It does not process a call made before `initialize`, a call in [bypass mode](#bypass-initialization) or a call to an [excluded URL](#excluding-urls). It then applies the decisions of the installed [service mutator](#service-mutators). The package provides three standard ones:
 
 * `ApproovServiceMutator.CLOSE_FAILURE` keeps the 3.5.x token decisions for your API domains. A failed token fetch fails the call in the app.
 * `ApproovServiceMutator.ALWAYS_PROCEED` never fails a call because of its token fetch. Whatever the token fetch outcome, the call is sent, and your backend decides. Your backend is then the enforcement point.
@@ -171,7 +171,7 @@ Initialize with an empty string instead of the account ID to start the package i
 * channels from `ApproovChannelBuilder` use OS trust only.
 * the methods that call the SDK throw `ApproovException` without calling it.
 
-Before any `initialize`, the interceptor fails each call. This is different from bypass mode.
+Before any `initialize`, calls through the interceptor also go out unchanged, as in bypass mode. Call `initialize` in `Application.onCreate`, before the app makes its first call.
 
 Bypass mode is a starting or fallback state. Use it, for example, while your app fetches the account ID remotely. The README example also uses it as a guard, in case the account ID does not reach the app intact.
 

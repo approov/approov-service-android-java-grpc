@@ -899,7 +899,8 @@ public class ApproovService {
      * Adds the Approov protection to the metadata of a gRPC call, as addApproov(host, port, path, headers)
      * does for a call that uses TLS. A call that does not use TLS gets its token fetched for an http URL,
      * and it gets no Approov change whatever the result: no token or trace header, no secure string and no
-     * processed request hook. It is aborted only if the service mutator throws.
+     * processed request hook. It is aborted only if the service mutator throws. A call made before initialize,
+     * or in bypass mode, is left unchanged.
      *
      * @param host the host for which to fetch the Approov token
      * @param port the port of the channel, or -1 if not known
@@ -910,9 +911,9 @@ public class ApproovService {
      */
     static void addApproov(String host, int port, String path, Metadata headers, boolean tls)
             throws ApproovException {
-        // a call before initialize fails
+        // a call before initialize goes out without any Approov processing (spec 5.7(f)), as in okhttp
         if (!isApproovServiceEnabled())
-            throw new ApproovException("Approov not initialized");
+            return;
 
         // bypass mode sends the call unchanged
         if (!isApproovProtectionEnabled())
