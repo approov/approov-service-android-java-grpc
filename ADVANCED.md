@@ -93,7 +93,7 @@ ApproovService.setServiceMutator(new ApproovDefaultMessageSigning().setDefaultFa
 
 Once the signer is installed, every call that carries the Approov token header is signed with the install signature, `ecdsa-p256-sha256`. It uses a key unique to the app installation, held in the Android Keystore. Its dictionary member is `install`.
 
-You can add the account signature, `hmac-sha256`, with `setUseInstallAndAccountMessageSigning()` on the factory. Use `setUseAccountMessageSigning()` for the account signature only. It uses a shared account key, delivered to the app when it passes attestation. Its member is `account`. Both are members of the same `Signature` and `Signature-Input` headers, over the same covered components. If one signature cannot be produced, the call goes ahead with the other, or unsigned.
+You can add the account signature, `hmac-sha256`, with `setUseInstallAndAccountMessageSigning()` on the factory. Use `setUseAccountMessageSigning()` for the account signature only. It uses an account signing key that is specific to your account and to the device. The app receives it when it passes attestation. Its member is `account`. Both are members of the same `Signature` and `Signature-Input` headers, over the same covered components. If one signature cannot be produced, the call goes ahead with the other, or unsigned.
 
 The default factory covers the method (`POST` for every gRPC call), the target URI, the token and trace headers, and `Authorization` when present. It adds `created` and a 15 second `expires`, from [getServerAdjustedCurrentTimeMS](REFERENCE.md#getserveradjustedcurrenttimems). The signed target URI is `https://<host>[:<port>]/<package>.<Service>/<Method>`. It leaves out the port when the port is 443.
 
