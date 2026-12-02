@@ -29,7 +29,7 @@ Based on the attestation outcome and the kind of host, the package and its [serv
 | a host not protected by Approov | `UNKNOWN_URL` | nothing |
 | a token-fetch failure, to a host protected by Approov | a failure status | depends on the service mutator (see below) |
 | a token-fetch failure, to a host not protected by Approov | a failure status | nothing (see below) |
-| a call without TLS, to a host protected by Approov | `BAD_URL` | nothing. Under `CLOSE_FAILURE` the call fails |
+| a call without TLS, or a call whose URL the SDK cannot use, to a host protected by Approov | `BAD_URL` | nothing. Under `CLOSE_FAILURE` the call fails. A warning names each secure string header whose placeholder stays |
 
 A failure status means the app could not complete the attestation. For example, there was no network, or the Approov service could not be reached. The [service mutator](#what-happens-by-default) then decides whether the call fails in the app or is sent. A call that is sent carries the `Approov-Token` header with an empty token after any prefix. If you turned on [setUseApproovStatusIfNoToken](REFERENCE.md#setuseapproovstatusifnotoken), it carries the status name instead. It carries the trace header when the SDK gives a trace ID. It carries no secure strings.
 
@@ -42,6 +42,8 @@ The headers your backend may receive:
 * `approov-traceid` is an optional debug header. Your backend passes it through unchanged.
 
 gRPC sends metadata names in lowercase, so your backend receives `Approov-Token` as `approov-token`.
+
+The package adds the token and the signatures to each attempt of a call when gRPC opens its stream, so a retry gets a new token. The [service mutator](#service-mutators) that was installed when the call started decides for every attempt. A streaming call keeps the token and the signatures of its stream for as long as the stream is open. If your backend checks the token expiry or the signature `expires` time on later messages of a stream, open a new stream before they expire.
 
 ## What happens by default
 

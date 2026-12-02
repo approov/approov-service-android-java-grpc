@@ -251,6 +251,38 @@ public class AppCallCredentials370Test extends RequestPathTestBase {
     }
 
     @Test
+    public void everyAttemptIsDecidedByTheMutatorInstalledWhenTheCallStarted() throws Exception {
+        startProtected();
+        RecordingChannel channel = new RecordingChannel();
+        ClientCall<String, String> call =
+                new ApproovClientInterceptor(channel).interceptCall(METHOD, CallOptions.DEFAULT, channel);
+        call.start(new ClientCall.Listener<String>() {
+        }, new Metadata());
+        CallCredentials credentials = channel.callOptions.getCredentials();
+
+        // a mutator installed while the call is in flight excludes every call
+        ApproovService.setServiceMutator(new ApproovServiceMutator() {
+            @Override
+            public boolean handleInterceptorShouldProcessRequest(ApproovRequest request) {
+                return false;
+            }
+        });
+
+        // each attempt of the call is still decided by the mutator it started with, so it is protected
+        for (int attempt = 0; attempt < 2; attempt++) {
+            RecordingApplier applier = new RecordingApplier();
+            credentials.applyRequestMetadata(tlsRequest(), Runnable::run, applier);
+            assertTrue("the call credentials did not finish", applier.done.await(5, TimeUnit.SECONDS));
+            assertNull(String.valueOf(applier.failure), applier.failure);
+            assertNotNull("attempt " + attempt + " is protected", header(applier.applied, "Approov-Token"));
+        }
+
+        // a new call is decided by the new mutator
+        RecordingApplier next = attempt(null, new Metadata());
+        assertNull("a new call is excluded", header(next.applied, "Approov-Token"));
+    }
+
+    @Test
     public void theStartMetadataComesBeforeTheCredentialMetadata() throws Exception {
         startProtected();
         RecordingApplier applier = attempt(new AppCredentials("authorization", "from-credentials", null, false),

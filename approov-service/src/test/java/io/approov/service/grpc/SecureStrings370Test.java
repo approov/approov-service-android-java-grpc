@@ -26,12 +26,15 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import android.util.Log;
+
 import com.criticalblue.approovsdk.Approov;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLog;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -220,7 +223,7 @@ public class SecureStrings370Test extends RequestPathTestBase {
 
     @Test
     public void aFailedTokenFetchLeavesThePlaceholderAndFetchesNoSecureString() throws Exception {
-        for (String name : new String[] {"REJECTED", "NO_NETWORK", "NO_APPROOV_SERVICE", "DISABLED", "BAD_URL"}) {
+        for (String name : new String[] {"REJECTED", "NO_NETWORK", "NO_APPROOV_SERVICE", "DISABLED"}) {
             start(null);
             ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
             status.tokenStatus = Approov.TokenFetchStatus.valueOf(name);
@@ -230,6 +233,27 @@ public class SecureStrings370Test extends RequestPathTestBase {
             assertEquals(name, "", header(headers, "Approov-Token"));
             assertEquals(name, 0, sdk.count("fetchSecureStringAndWait"));
         }
+    }
+
+    @Test
+    public void aBadUrlCallOverTlsLeavesThePlaceholderWithNoApproovHeader() throws Exception {
+        start(null);
+        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
+        status.tokenStatus = Approov.TokenFetchStatus.BAD_URL;
+        Metadata headers = keyed(PLACEHOLDER);
+        ShadowLog.reset();
+        ApproovService.addApproov(HOST, PATH, headers);
+        assertEquals(PLACEHOLDER, header(headers, "x-api-key"));
+        assertNull(header(headers, "Approov-Token"));
+        assertEquals(0, sdk.count("fetchSecureStringAndWait"));
+
+        // the placeholder left is named in a warning
+        boolean named = false;
+        for (ShadowLog.LogItem item : ShadowLog.getLogs()) {
+            if ((item.type == Log.WARN) && item.msg.contains("Secure string not substituted in header x-api-key"))
+                named = true;
+        }
+        assertTrue("a warning names the header", named);
     }
 
     @Test

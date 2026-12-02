@@ -19,19 +19,23 @@
 package io.approov.service.grpc;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
 
+import io.grpc.BinaryLog;
 import io.grpc.ChannelCredentials;
+import io.grpc.ClientTransportFilter;
 import io.grpc.ClientInterceptor;
 import io.grpc.CompressorRegistry;
 import io.grpc.DecompressorRegistry;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.NameResolver;
+import io.grpc.ProxyDetector;
 import io.grpc.okhttp.OkHttpChannelBuilder;
 
 public class ApproovChannelBuilder extends ManagedChannelBuilder<ApproovChannelBuilder> {
@@ -43,10 +47,24 @@ public class ApproovChannelBuilder extends ManagedChannelBuilder<ApproovChannelB
         channelBuilder.hostnameVerifier(pinningHostnameVerifier());
     }
 
+    /**
+     * Not supported. Channel credentials replace the TLS setup that checks the Approov pins, so this always
+     * throws UnsupportedOperationException. Use ApproovChannelBuilder(String) and add any call credentials
+     * to the calls.
+     *
+     * @param target is the gRPC target
+     * @param creds are the channel credentials
+     * @throws UnsupportedOperationException always
+     * @deprecated channel credentials are not supported, and this will be removed in a future major version
+     */
+    @Deprecated
     public ApproovChannelBuilder(String target, ChannelCredentials creds) {
-        channelBuilder = OkHttpChannelBuilder.forTarget(target, creds);
-        channelBuilder.hostnameVerifier(pinningHostnameVerifier());
+        throw new UnsupportedOperationException(CHANNEL_CREDENTIALS_NOT_SUPPORTED);
     }
+
+    // the message of the exception for channel credentials, which would replace the pinning TLS setup
+    private static final String CHANNEL_CREDENTIALS_NOT_SUPPORTED =
+            "ChannelCredentials are not supported: they replace the TLS setup that checks the Approov pins";
 
     /**
      * Makes the HostnameVerifier that checks the Approov pins of the host at each TLS handshake, after the
@@ -68,8 +86,18 @@ public class ApproovChannelBuilder extends ManagedChannelBuilder<ApproovChannelB
         return new ApproovChannelBuilder(target);
     }
 
+    /**
+     * Not supported, as ApproovChannelBuilder(String, ChannelCredentials) is not.
+     *
+     * @param target is the gRPC target
+     * @param creds are the channel credentials
+     * @return never
+     * @throws UnsupportedOperationException always
+     * @deprecated channel credentials are not supported, and this will be removed in a future major version
+     */
+    @Deprecated
     public static ApproovChannelBuilder forTarget(String target, ChannelCredentials creds) {
-        return new ApproovChannelBuilder(target, creds);
+        throw new UnsupportedOperationException(CHANNEL_CREDENTIALS_NOT_SUPPORTED);
     }
 
     @Override
@@ -130,6 +158,138 @@ public class ApproovChannelBuilder extends ManagedChannelBuilder<ApproovChannelB
     @Override
     public ApproovChannelBuilder idleTimeout(long value, TimeUnit unit) {
         channelBuilder.idleTimeout(value, unit);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder offloadExecutor(Executor executor) {
+        channelBuilder.offloadExecutor(executor);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder addTransportFilter(ClientTransportFilter filter) {
+        channelBuilder.addTransportFilter(filter);
+        return this;
+    }
+
+    /**
+     * Not supported. A plaintext channel has no TLS, so it gets no Approov protection and no pin check.
+     *
+     * @return never
+     * @throws UnsupportedOperationException always
+     */
+    @Override
+    public ApproovChannelBuilder usePlaintext() {
+        throw new UnsupportedOperationException(
+                "usePlaintext is not supported: a channel without TLS gets no Approov protection");
+    }
+
+    @Override
+    public ApproovChannelBuilder useTransportSecurity() {
+        channelBuilder.useTransportSecurity();
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder defaultLoadBalancingPolicy(String policy) {
+        channelBuilder.defaultLoadBalancingPolicy(policy);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder maxInboundMessageSize(int bytes) {
+        channelBuilder.maxInboundMessageSize(bytes);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder maxInboundMetadataSize(int bytes) {
+        channelBuilder.maxInboundMetadataSize(bytes);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder keepAliveTime(long keepAliveTime, TimeUnit timeUnit) {
+        channelBuilder.keepAliveTime(keepAliveTime, timeUnit);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder keepAliveTimeout(long keepAliveTimeout, TimeUnit timeUnit) {
+        channelBuilder.keepAliveTimeout(keepAliveTimeout, timeUnit);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder keepAliveWithoutCalls(boolean enable) {
+        channelBuilder.keepAliveWithoutCalls(enable);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder maxRetryAttempts(int maxRetryAttempts) {
+        channelBuilder.maxRetryAttempts(maxRetryAttempts);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder maxHedgedAttempts(int maxHedgedAttempts) {
+        channelBuilder.maxHedgedAttempts(maxHedgedAttempts);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder retryBufferSize(long bytes) {
+        channelBuilder.retryBufferSize(bytes);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder perRpcBufferLimit(long bytes) {
+        channelBuilder.perRpcBufferLimit(bytes);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder disableRetry() {
+        channelBuilder.disableRetry();
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder enableRetry() {
+        channelBuilder.enableRetry();
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder setBinaryLog(BinaryLog binaryLog) {
+        channelBuilder.setBinaryLog(binaryLog);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder maxTraceEvents(int maxTraceEvents) {
+        channelBuilder.maxTraceEvents(maxTraceEvents);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder proxyDetector(ProxyDetector proxyDetector) {
+        channelBuilder.proxyDetector(proxyDetector);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder defaultServiceConfig(Map<String, ?> serviceConfig) {
+        channelBuilder.defaultServiceConfig(serviceConfig);
+        return this;
+    }
+
+    @Override
+    public ApproovChannelBuilder disableServiceConfigLookUp() {
+        channelBuilder.disableServiceConfigLookUp();
         return this;
     }
 

@@ -367,7 +367,7 @@ public class InitializeContract370Test extends RequestPathTestBase {
 
     @Test
     public void aCallBeforeTheFirstInitGoesOutUntouched() throws Exception {
-        // spec 5.7(f): no Approov processing, no exception, no SDK call
+        // no Approov processing, no exception, no SDK call
         Metadata headers = new Metadata();
         headers.put(Metadata.Key.of("x-app", Metadata.ASCII_STRING_MARSHALLER), "app-value");
         headers.put(Metadata.Key.of("api-key", Metadata.ASCII_STRING_MARSHALLER), "api-key-placeholder");

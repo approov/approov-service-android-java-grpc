@@ -35,8 +35,8 @@ import java.nio.charset.StandardCharsets;
 import io.grpc.Metadata;
 
 /**
- * A secure string value is substituted into a header only if the grpc-okhttp transport carries it unchanged
- * (spec 1.4). The transport sends a metadata value only if every byte is printable ASCII, 0x20 to 0x7E: it drops
+ * A secure string value is substituted into a header only if the grpc-okhttp transport carries it unchanged.
+ * The transport sends a metadata value only if every byte is printable ASCII, 0x20 to 0x7E: it drops
  * a value with any other byte, a tab included, and logs the value's bytes, and the ASCII marshaller turns a
  * character above 0x7F into '?'. So a value with such a character keeps the placeholder, the call proceeds, and
  * the layer logs a warning that names the header and never the value. Each test reads the header as the

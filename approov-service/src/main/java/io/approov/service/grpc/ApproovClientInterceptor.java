@@ -167,12 +167,16 @@ public class ApproovClientInterceptor implements ClientInterceptor {
         /** the app's own call credentials, or null if the app set none */
         private final CallCredentials appCredentials;
 
+        /** the service mutator installed when the call started, which decides for each attempt */
+        private final ApproovServiceMutator mutator;
+
         /** the app's metadata, taken from the call when it starts */
         private volatile Metadata appMetadata;
 
         ApproovCallCredentials(String path, CallCredentials appCredentials) {
             this.path = path;
             this.appCredentials = appCredentials;
+            this.mutator = ApproovService.getServiceMutator();
         }
 
         @Override
@@ -219,7 +223,7 @@ public class ApproovClientInterceptor implements ClientInterceptor {
                     if (credentialMetadata != null)
                         headers.merge(credentialMetadata);
                     try {
-                        ApproovService.addApproov(host, port, path, headers, tls);
+                        ApproovService.addApproov(host, port, path, headers, tls, mutator);
                     } catch (Exception e) {
                         applier.fail(Status.UNAVAILABLE.withDescription(e.getMessage()).withCause(e));
                         return;

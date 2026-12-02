@@ -27,7 +27,7 @@ import io.grpc.Status;
 
 /**
  * Checks that the call credentials of a call made before initialize apply the metadata and never fail it, so the
- * call goes out without Approov processing (spec 5.7(f)). CallFailureTransport370Test checks that a call the
+ * call goes out without Approov processing. CallFailureTransport370Test checks that a call the
  * interceptor fails after initialize is closed with UNAVAILABLE and never reaches the server.
  */
 @RunWith(RobolectricTestRunner.class)
@@ -168,7 +168,7 @@ public class InterceptorFailureTest {
         RecordingApplier applier = new RecordingApplier();
         credentials.applyRequestMetadata(TLS_REQUEST, Runnable::run, applier);
 
-        // spec 5.7(f): the call goes out without Approov processing, so the credentials apply and never fail
+        // the call goes out without Approov processing, so the credentials apply and never fail
         assertEquals(0, applier.fails);
         assertEquals(1, applier.applies);
     }

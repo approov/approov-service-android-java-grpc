@@ -157,11 +157,20 @@ public class StandardMutatorDecisions370Test extends RequestPathTestBase {
     @Test
     public void alwaysProceedSendsAnEmptyTokenHeaderOnEveryFailure() throws Exception {
         for (String name : new String[] {"NO_APPROOV_SERVICE", "NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED",
-                "REJECTED", "DISABLED", "INTERNAL_ERROR", "BAD_URL"}) {
+                "REJECTED", "DISABLED", "INTERNAL_ERROR"}) {
             start(ApproovServiceMutator.ALWAYS_PROCEED, status(name));
             Metadata headers = call(HOST);
             assertEquals("ALWAYS_PROCEED " + name, "", header(headers, "Approov-Token"));
         }
+    }
+
+    @Test
+    public void alwaysProceedSendsABadUrlCallOverTlsWithNoApproovHeader() throws Exception {
+        // the SDK cannot use the URL, so the call goes out as the app wrote it, as a call without TLS does
+        start(ApproovServiceMutator.ALWAYS_PROCEED, Approov.TokenFetchStatus.BAD_URL);
+        assertNoApproovHeaders("ALWAYS_PROCEED BAD_URL", call(HOST));
+        ApproovService.setUseApproovStatusIfNoToken(true);
+        assertNoApproovHeaders("ALWAYS_PROCEED BAD_URL with the status option", call(HOST));
     }
 
     @Test
@@ -189,7 +198,7 @@ public class StandardMutatorDecisions370Test extends RequestPathTestBase {
     @Test
     public void alwaysProceedWritesEveryFailureStatusInTheTokenHeader() throws Exception {
         for (String name : new String[] {"NO_APPROOV_SERVICE", "NO_NETWORK", "POOR_NETWORK", "MITM_DETECTED",
-                "REJECTED", "DISABLED", "INTERNAL_ERROR", "BAD_URL"}) {
+                "REJECTED", "DISABLED", "INTERNAL_ERROR"}) {
             start(ApproovServiceMutator.ALWAYS_PROCEED, status(name));
             ApproovService.setUseApproovStatusIfNoToken(true);
             assertEquals(name, name, header(call(HOST), "Approov-Token"));

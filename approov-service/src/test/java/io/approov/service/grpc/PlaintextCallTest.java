@@ -318,7 +318,7 @@ public class PlaintextCallTest {
     @Test
     public void aCallBeforeInitializeReachesTheServerUntouched() throws Exception {
         startPlaintext();
-        // spec 5.7(f): not initialized, so the call goes out without Approov processing
+        // not initialized, so the call goes out without Approov processing
         Metadata headers = new Metadata();
         headers.put(APP_HEADER, "one");
         Status status = call(CallOptions.DEFAULT, headers);

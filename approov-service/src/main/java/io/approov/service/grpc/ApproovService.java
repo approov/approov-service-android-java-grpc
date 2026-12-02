@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -325,7 +326,7 @@ public class ApproovService {
      *
      * @return true if the fetch status is injected when no token is available
      */
-    static synchronized boolean getUseApproovStatusIfNoToken() {
+    public static synchronized boolean getUseApproovStatusIfNoToken() {
         return useApproovStatusIfNoToken;
     }
 
@@ -718,11 +719,16 @@ public class ApproovService {
      */
     @Deprecated
     public static String getMessageSignature(String message) throws ApproovException {
+        if (messageSignatureDeprecationLogged.compareAndSet(false, true))
+            ApproovLog.w(TAG, "getMessageSignature is deprecated: use getAccountMessageSignature");
         String signature = getAccountMessageSignature(message);
         if (signature == null)
             throw new ApproovException("getMessageSignature: no signature available");
         return signature;
     }
+
+    // true once the deprecation warning of getMessageSignature has been logged
+    private static final AtomicBoolean messageSignatureDeprecationLogged = new AtomicBoolean();
 
     /**
      * Gets the account message signature for the given message. This uses an account specific message
@@ -911,7 +917,26 @@ public class ApproovService {
      */
     static void addApproov(String host, int port, String path, Metadata headers, boolean tls)
             throws ApproovException {
-        // a call before initialize goes out without any Approov processing (spec 5.7(f)), as in okhttp
+        addApproov(host, port, path, headers, tls, getServiceMutator());
+    }
+
+    /**
+     * Adds the Approov protection to the metadata of a gRPC call, as addApproov(host, port, path, headers, tls)
+     * does, with every decision made by the given service mutator. The interceptor passes the mutator that was
+     * installed when the call started, so that a mutator change while the call is in flight never applies to
+     * its later attempts.
+     *
+     * @param host the host for which to fetch the Approov token
+     * @param port the port of the channel, or -1 if not known
+     * @param path the RPC path ("/package.Service/Method")
+     * @param headers the metadata to update
+     * @param tls true if the transport of the call uses TLS
+     * @param mutator the service mutator that decides for the call
+     * @throws ApproovException if the call is to be aborted
+     */
+    static void addApproov(String host, int port, String path, Metadata headers, boolean tls,
+            ApproovServiceMutator mutator) throws ApproovException {
+        // a call before initialize goes out without any Approov processing, as in okhttp
         if (!isApproovServiceEnabled())
             return;
 
@@ -919,7 +944,6 @@ public class ApproovService {
         if (!isApproovProtectionEnabled())
             return;
 
-        ApproovServiceMutator mutator = getServiceMutator();
         ApproovServiceMutator.ApproovRequest request = new ApproovServiceMutator.ApproovRequest(host, port, path, headers);
         ApproovRequestMutations changes = new ApproovRequestMutations();
 
@@ -964,10 +988,12 @@ public class ApproovService {
             // a host not added to Approov has nothing added or substituted, whatever the mutator decided
             return;
         }
-        if (!tls) {
-            // a call that does not use TLS never carries Approov protection, whatever the mutator decided
-            ApproovLog.w(TAG, "Call to " + host + " does not use TLS, proceeding with no Approov change: "
-                    + describeStatus(approovResults));
+        if (!tls || (tokenStatus == Approov.TokenFetchStatus.BAD_URL)) {
+            // a call that does not use TLS, or whose URL the SDK reports as BAD_URL, never carries Approov
+            // protection, whatever the mutator decided; each placeholder it carries is left and named
+            ApproovLog.w(TAG, "Call to " + host + (tls ? " has a URL the SDK cannot use" : " does not use TLS")
+                    + ", proceeding with no Approov change: " + describeStatus(approovResults));
+            warnPlaceholdersLeft(headers, tls ? "the SDK cannot use the URL of the call" : "the call does not use TLS");
             return;
         }
         if (failure && !proceedWithHeaders) {
@@ -1076,6 +1102,24 @@ public class ApproovService {
             Metadata.Key<String> key = entry.getKey();
             headers.removeAll(key);
             headers.put(key, entry.getValue());
+        }
+    }
+
+    /**
+     * Logs a warning that names each substitution header the call carries with a placeholder, which is left
+     * unchanged for the given reason. A value is never logged.
+     *
+     * @param headers is the metadata of the call
+     * @param reason is why no secure string is substituted
+     */
+    private static void warnPlaceholdersLeft(Metadata headers, String reason) {
+        for (Map.Entry<String, String> entry : getSubstitutionHeaders().entrySet()) {
+            String header = entry.getKey();
+            String prefix = entry.getValue();
+            String value = headers.get(Metadata.Key.of(header, Metadata.ASCII_STRING_MARSHALLER));
+            if ((value != null) && value.startsWith(prefix) && (value.length() > prefix.length()))
+                ApproovLog.w(TAG, "Secure string not substituted in header " + header + ": " + reason
+                        + ", placeholder left");
         }
     }
 

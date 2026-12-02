@@ -207,6 +207,13 @@ Sets whether a call that goes ahead without a token carries the token fetch stat
 void setUseApproovStatusIfNoToken(boolean shouldUse)
 ```
 
+## getUseApproovStatusIfNoToken
+Gets whether a call that goes ahead without a token carries the token fetch status in the token header. See [setUseApproovStatusIfNoToken](#setuseapproovstatusifnotoken).
+
+```java
+boolean getUseApproovStatusIfNoToken()
+```
+
 ## Deprecated header aliases
 These older names still work, but are deprecated. Each one calls the method with the name that every Approov package now uses:
 
@@ -326,7 +333,7 @@ String fetchToken(String url) throws ApproovException
 It throws `ApproovException` if the token fetch fails. When the fetch did not succeed, that is an `ApproovFetchStatusException`, with the status in `getTokenFetchStatus()`. It may need network access, so do not call it from the UI thread.
 
 ## getMessageSignature
-Deprecated: use `getAccountMessageSignature` instead. It returns the same value as `getAccountMessageSignature`, and throws `ApproovException` with the message `getMessageSignature: no signature available` where that method returns `null`.
+Deprecated: use `getAccountMessageSignature` instead. It returns the same value as `getAccountMessageSignature`, and throws `ApproovException` with the message `getMessageSignature: no signature available` where that method returns `null`. The first call in your app's process logs a deprecation warning.
 
 ```java
 String getMessageSignature(String message) throws ApproovException
@@ -419,13 +426,14 @@ A `ManagedChannelBuilder` that builds a TLS channel on `grpc-okhttp`. The channe
 | :--- | :--- |
 | `static ApproovChannelBuilder forAddress(String host, int port)` | a builder for `host:port`. An IPv6 literal is put in brackets |
 | `static ApproovChannelBuilder forTarget(String target)` | a builder for a gRPC target string |
-| `static ApproovChannelBuilder forTarget(String target, ChannelCredentials creds)` | a builder for a target with the channel credentials you give |
-| `ApproovChannelBuilder(String target)`, `ApproovChannelBuilder(String target, ChannelCredentials creds)` | the same as the `forTarget` methods |
+| `static ApproovChannelBuilder forTarget(String target, ChannelCredentials creds)` | deprecated and not supported. It always throws `UnsupportedOperationException`, as channel credentials replace the TLS setup that checks the Approov pins |
+| `ApproovChannelBuilder(String target)` | the same as `forTarget(String target)` |
+| `ApproovChannelBuilder(String target, ChannelCredentials creds)` | deprecated and not supported, as `forTarget(String target, ChannelCredentials creds)` is not |
 | `directExecutor()`, `executor(Executor)`, `intercept(ClientInterceptor...)`, `intercept(List<ClientInterceptor>)`, `userAgent(String)`, `overrideAuthority(String)`, `decompressorRegistry(DecompressorRegistry)`, `compressorRegistry(CompressorRegistry)`, `idleTimeout(long, TimeUnit)` | passed to the underlying `OkHttpChannelBuilder`. Each returns the builder |
 | `nameResolverFactory(NameResolver.Factory)` | deprecated in gRPC. Passed to the underlying `OkHttpChannelBuilder` |
+| `offloadExecutor`, `addTransportFilter`, `useTransportSecurity`, `defaultLoadBalancingPolicy`, `maxInboundMessageSize`, `maxInboundMetadataSize`, `keepAliveTime`, `keepAliveTimeout`, `keepAliveWithoutCalls`, `enableRetry`, `disableRetry`, `maxRetryAttempts`, `maxHedgedAttempts`, `retryBufferSize`, `perRpcBufferLimit`, `setBinaryLog`, `maxTraceEvents`, `proxyDetector`, `defaultServiceConfig`, `disableServiceConfigLookUp` | passed to the underlying `OkHttpChannelBuilder` |
+| `usePlaintext()` | not supported. It throws `UnsupportedOperationException`, as a channel without TLS gets no Approov protection |
 | `ManagedChannel build()` | builds the channel |
-
-`ApproovChannelBuilder` does not pass other `ManagedChannelBuilder` methods to the underlying builder.
 
 ## ApproovClientInterceptor
 
