@@ -83,6 +83,8 @@ public class PlaintextCallTest {
     private static final Metadata.Key<byte[]> APP_BINARY = Metadata.Key.of("x-app-bin", Metadata.BINARY_BYTE_MARSHALLER);
     private static final Metadata.Key<String> APP_CREDENTIAL = Metadata.Key.of("x-app-credential",
             Metadata.ASCII_STRING_MARSHALLER);
+    private static final Metadata.Key<String> AUTHORIZATION = Metadata.Key.of("authorization",
+            Metadata.ASCII_STRING_MARSHALLER);
 
     private static final HeldCertificate SERVER_CERT = new HeldCertificate.Builder()
             .commonName("localhost").addSubjectAlternativeName("localhost").build();
@@ -262,6 +264,55 @@ public class PlaintextCallTest {
         assertEquals(java.util.Arrays.asList("one", "two"), values);
         assertEquals(java.util.Arrays.toString(new byte[]{1, 2, 3}), java.util.Arrays.toString(got.get(APP_BINARY)));
         assertEquals("credential-value", got.get(APP_CREDENTIAL));
+    }
+
+    // call credentials that add one authorization value
+    private static final class AuthorizationCredentials extends CallCredentials {
+        @Override
+        public void applyRequestMetadata(RequestInfo requestInfo, Executor appExecutor, MetadataApplier applier) {
+            Metadata metadata = new Metadata();
+            metadata.put(AUTHORIZATION, "from-credentials");
+            applier.apply(metadata);
+        }
+    }
+
+    // the values of the authorization header that the server received on the last call
+    private List<String> receivedAuthorization() {
+        List<String> values = new ArrayList<>();
+        for (String value : received.get(received.size() - 1).getAll(AUTHORIZATION))
+            values.add(value);
+        return values;
+    }
+
+    @Test
+    public void aRepeatedHeaderKeepsTheGrpcOrderOfStartMetadataThenCredentials() throws Exception {
+        startPlaintext();
+        CallOptions options = CallOptions.DEFAULT.withCallCredentials(new AuthorizationCredentials());
+
+        // the order gRPC itself gives, without the interceptor
+        ClientCall<String, String> plain = channel.newCall(METHOD, options);
+        CountDownLatch closed = new CountDownLatch(1);
+        Metadata headers = new Metadata();
+        headers.put(AUTHORIZATION, "from-start");
+        plain.start(new ClientCall.Listener<String>() {
+            @Override
+            public void onClose(Status s, Metadata trailers) {
+                closed.countDown();
+            }
+        }, headers);
+        plain.request(1);
+        plain.sendMessage("request");
+        plain.halfClose();
+        assertTrue(closed.await(10, TimeUnit.SECONDS));
+        List<String> grpcOrder = receivedAuthorization();
+        assertEquals(java.util.Arrays.asList("from-start", "from-credentials"), grpcOrder);
+
+        // the same order through the interceptor, so a server that reads the last value gets the fresh one
+        ApproovService.initialize(ApplicationProvider.getApplicationContext(), "");
+        Metadata approovHeaders = new Metadata();
+        approovHeaders.put(AUTHORIZATION, "from-start");
+        assertEquals(Status.Code.OK, call(options, approovHeaders).getCode());
+        assertEquals(grpcOrder, receivedAuthorization());
     }
 
     @Test

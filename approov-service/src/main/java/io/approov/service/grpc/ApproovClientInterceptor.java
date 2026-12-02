@@ -29,7 +29,6 @@ import io.grpc.CallOptions;
 import io.grpc.Channel;
 import io.grpc.ClientCall;
 import io.grpc.ClientInterceptor;
-import io.grpc.CompositeCallCredentials;
 import io.grpc.ForwardingClientCall.SimpleForwardingClientCall;
 import io.grpc.Grpc;
 import io.grpc.Metadata;
@@ -41,9 +40,10 @@ import io.grpc.Status;
  * Adds Approov protection to each call on a channel. The protection is added when gRPC creates the stream
  * of the call on a transport, as only then is it known whether the call uses TLS. A call that does not use
  * TLS gets no Approov protection, and a call to an Approov API domain without TLS fails unless the service
- * mutator lets it proceed. The interceptor attaches call credentials to each call, after any call
- * credentials the app set, so it must run after any interceptor that sets call credentials or reads the
- * app's metadata.
+ * mutator lets it proceed. The interceptor attaches call credentials to each call, in place of any call
+ * credentials the app set. They apply the app's call credentials first, so the Approov processing sees the
+ * app's metadata and then the metadata of the app's call credentials, in the order gRPC sends them. The
+ * interceptor must run after any interceptor that sets call credentials or reads the app's metadata.
  */
 public class ApproovClientInterceptor implements ClientInterceptor {
 
@@ -140,43 +140,84 @@ public class ApproovClientInterceptor implements ClientInterceptor {
         // capture the RPC path ("/package.Service/Method") so it can be threaded through to message
         // signing (@path / @target-uri derived components) and exclusion URL matching
         String path = "/" + method.getFullMethodName();
-        ApproovCallCredentials approovCredentials = new ApproovCallCredentials(path);
 
-        // the app's own call credentials are applied first, then the Approov ones
-        CallCredentials appCredentials = callOptions.getCredentials();
-        CallCredentials credentials = (appCredentials == null) ? approovCredentials
-                : new CompositeCallCredentials(appCredentials, approovCredentials);
+        // the Approov call credentials apply the app's own call credentials first, so that the Approov
+        // processing sees their metadata too
+        ApproovCallCredentials credentials = new ApproovCallCredentials(path, callOptions.getCredentials());
         return new ApproovClientCall<>(next.newCall(method, callOptions.withCallCredentials(credentials)),
-                approovCredentials);
+                credentials);
     }
 
     /**
      * Call credentials that add the Approov protection to the metadata of one call. gRPC applies them on
      * each attempt of the call, when it creates the stream on a transport, so each attempt starts from the
-     * app's metadata and fetches its own token. If the Approov processing fails, the stream fails with
-     * status UNAVAILABLE and the ApproovException as its cause, and nothing is sent.
+     * app's metadata and fetches its own token. They first apply the app's own call credentials, if any.
+     * The Approov processing then gets the app's metadata followed by the metadata of the app's call
+     * credentials, which is the order gRPC sends them in. So a binding header, a secure string placeholder
+     * or a header to sign that the app's call credentials add is processed, and a repeated header keeps
+     * its gRPC order. If the app's call credentials fail, the stream fails with their status before any
+     * Approov processing. If the Approov processing fails, the stream fails with status UNAVAILABLE and the
+     * ApproovException as its cause. In both cases nothing is sent.
      */
     private final class ApproovCallCredentials extends CallCredentials {
 
         /** RPC path ("/package.Service/Method") threaded through for signing and exclusion matching */
         private final String path;
 
+        /** the app's own call credentials, or null if the app set none */
+        private final CallCredentials appCredentials;
+
         /** the app's metadata, taken from the call when it starts */
         private volatile Metadata appMetadata;
 
-        ApproovCallCredentials(String path) {
+        ApproovCallCredentials(String path, CallCredentials appCredentials) {
             this.path = path;
+            this.appCredentials = appCredentials;
         }
 
         @Override
         public void applyRequestMetadata(RequestInfo requestInfo, Executor appExecutor, MetadataApplier applier) {
             final boolean tls = isTls(requestInfo);
             final Metadata app = appMetadata;
+            if (appCredentials == null) {
+                process(app, null, tls, appExecutor, applier);
+                return;
+            }
+
+            // an exception from the app's call credentials goes to gRPC, which fails the stream as it does
+            // for call credentials without the interceptor
+            appCredentials.applyRequestMetadata(requestInfo, appExecutor, new MetadataApplier() {
+                @Override
+                public void apply(Metadata credentialMetadata) {
+                    process(app, credentialMetadata, tls, appExecutor, applier);
+                }
+
+                @Override
+                public void fail(Status status) {
+                    applier.fail(status);
+                }
+            });
+        }
+
+        /**
+         * Adds the Approov protection to the app's metadata followed by the metadata of the app's call
+         * credentials, on the app executor, as the token fetch can block, and applies the result.
+         *
+         * @param app is the app's metadata, or null if the call did not start
+         * @param credentialMetadata is the metadata of the app's call credentials, or null if none
+         * @param tls is true if the transport of the call uses TLS
+         * @param appExecutor is the executor for work that can block
+         * @param applier is the applier of the call credentials
+         */
+        private void process(Metadata app, Metadata credentialMetadata, boolean tls, Executor appExecutor,
+                MetadataApplier applier) {
             try {
                 appExecutor.execute(() -> {
                     Metadata headers = new Metadata();
                     if (app != null)
                         headers.merge(app);
+                    if (credentialMetadata != null)
+                        headers.merge(credentialMetadata);
                     try {
                         ApproovService.addApproov(host, port, path, headers, tls);
                     } catch (Exception e) {

@@ -225,7 +225,7 @@ There is no binding header by default. Set one when your calls carry a credentia
 ApproovService.setBindingHeader("authorization");
 ```
 
-Each call's token is bound to that call's own header value. The SDK holds one binding value for the whole app. So for every call that carries the binding header, the package sets the value and fetches the token as one step. Do not call `setDataHashInToken` or `fetchToken` while calls that carry the binding header are in flight, as that can bind a token to the wrong value. Do not use one header for both token binding and secure strings.
+Each call's token is bound to that call's own header value. The header can be in the call metadata or come from your app's call credentials. If both have a value, the value from the call credentials is used, as it is the last value gRPC sends. The SDK holds one binding value for the whole app. So for every call that carries the binding header, the package sets the value and fetches the token as one step. Do not call `setDataHashInToken` or `fetchToken` while calls that carry the binding header are in flight, as that can bind a token to the wrong value. Do not use one header for both token binding and secure strings.
 
 ## Secure strings
 

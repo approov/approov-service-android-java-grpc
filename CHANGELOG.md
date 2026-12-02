@@ -44,6 +44,7 @@ Entries marked **Breaking** need a source change. This entry lists the changes s
 
 ### Fixed
 - Each call's token is bound to the value of its own binding header.
+- The Approov processing sees the metadata that your app's own call credentials add, after the metadata of the call, in the order gRPC sends them. A binding header, a secure string placeholder or an `Authorization` header from your call credentials is now bound, substituted or signed. 3.5.4 processed only the metadata of the call.
 - A secure string value that the gRPC transport cannot carry, with a character that is not printable ASCII (a tab included), is not substituted. The placeholder stays and a warning names the header. 3.5.4 substituted it, so the transport dropped the header and logged the value's bytes, or sent `?` in place of a character above 0x7F.
 - Message signing signs a header that is present with an empty value as an empty value, and covers each component only once (RFC 9421 section 2). For example, a token header named `Authorization` is covered once.
 
