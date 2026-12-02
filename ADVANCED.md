@@ -240,6 +240,8 @@ ApproovService.addSubstitutionHeader("authorization", "Bearer "); // value after
 
 A secure string is substituted only on a call whose token fetch returned `SUCCESS` or `UNPROTECTED_URL`. On any other call the placeholder stays. If a value's secure string fetch fails, the value after any prefix is replaced by the fetch status name and the call goes ahead. `UNKNOWN_KEY` is the exception: no secure string is defined for that value, so it is left as your app wrote it.
 
+The gRPC transport carries a metadata value only if every character is printable ASCII (0x20 to 0x7E). It drops a value with a tab or another control character, and it changes a character above 0x7F to `?`. So a secure string value with such a character is not substituted: the placeholder stays, the call goes ahead, and the package logs a warning that names the header, never the value. Define secure strings that you send in headers with printable ASCII only.
+
 Your backend receives the secret in place of the key. When it does not, two things give the reason: the value it receives, and the `Secure string not substituted` log line at `DEBUG`. The value is a status name such as `REJECTED`, or the key itself.
 
 ## Excluding URLs

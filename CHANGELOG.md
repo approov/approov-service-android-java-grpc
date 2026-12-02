@@ -43,6 +43,7 @@ Entries marked **Breaking** need a source change. This entry lists the changes s
 
 ### Fixed
 - Each call's token is bound to the value of its own binding header.
+- A secure string value that the gRPC transport cannot carry, with a character that is not printable ASCII (a tab included), is not substituted. The placeholder stays and a warning names the header. 3.5.4 substituted it, so the transport dropped the header and logged the value's bytes, or sent `?` in place of a character above 0x7F.
 - Message signing signs a header that is present with an empty value as an empty value, and covers each component only once (RFC 9421 section 2). For example, a token header named `Authorization` is covered once.
 
 ## [3.5.4] - 2026-11-30

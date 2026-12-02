@@ -1035,8 +1035,15 @@ public class ApproovService {
                 String failureStatus = failureStatusValue(secureResults);
                 String substitutedValue = null;
                 if (substitute && (secureString != null) && !secureString.isEmpty()) {
-                    substitutedValue = prefix + secureString;
-                    substitutedHeaders.add(header);
+                    if (isCarriableHeaderValue(secureString)) {
+                        substitutedValue = prefix + secureString;
+                        substitutedHeaders.add(header);
+                    } else {
+                        // the transport would drop the header and log its bytes, or change the value, so the
+                        // placeholder stays; the value is never logged
+                        ApproovLog.w(TAG, "Secure string not substituted in header " + header
+                                + ": the gRPC transport cannot carry a character in the value, placeholder left");
+                    }
                 } else if (failureStatus != null) {
                     // the failure status replaces the placeholder, after any required prefix
                     ApproovLog.d(TAG, "Secure string not substituted in header " + header
@@ -1069,6 +1076,23 @@ public class ApproovService {
             headers.removeAll(key);
             headers.put(key, entry.getValue());
         }
+    }
+
+    /**
+     * Determines if the grpc-okhttp transport carries a metadata value unchanged. It sends a value only if every
+     * character is printable ASCII, 0x20 to 0x7E: it drops a value with any other character (a tab included) and
+     * logs its bytes, and the ASCII marshaller turns a character above 0x7F into '?'.
+     *
+     * @param value is the metadata value
+     * @return true if the transport carries the value unchanged, false otherwise
+     */
+    static boolean isCarriableHeaderValue(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c < 0x20) || (c > 0x7e))
+                return false;
+        }
+        return true;
     }
 
     /**
