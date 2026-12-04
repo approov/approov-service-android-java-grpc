@@ -4,16 +4,7 @@ import android.content.Context;
 import androidx.test.core.app.ApplicationProvider;
 import com.criticalblue.minisdk.testing.AttesterProxyController;
 import com.criticalblue.approovsdk.Approov;
-import io.grpc.CallOptions;
-import io.grpc.Channel;
-import io.grpc.ClientCall;
-import io.grpc.ClientInterceptors;
-import io.grpc.ManagedChannel;
 import io.grpc.Metadata;
-import io.grpc.MethodDescriptor;
-import io.grpc.Status;
-import io.grpc.StatusRuntimeException;
-import io.grpc.stub.ClientCalls;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -22,15 +13,11 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
-import java.io.ByteArrayInputStream;
-import java.io.InputStream;
 import java.util.UUID;
 import java.util.Base64;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 
@@ -41,7 +28,7 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE)
 public class ApproovServiceMiniSdkTest {
-    private final String validInitialConfig = "#cb-ivol#mAxOF0ekJUOC36J5XWmVmVipOcUoEdMjhPSp2FVtyTo=";
+    private final String validInitialConfig = "#test-account#mAxOF0ekJUOC36J5XWmVmVipOcUoEdMjhPSp2FVtyTo=";
     private final String targetHost = "grpc.example.com";
     private Context context;
 
@@ -87,17 +74,17 @@ public class ApproovServiceMiniSdkTest {
     // ==================================================================================
 
     @Test
-    public void testInitializeAcceptsSameConfigAndIgnoresDifferentConfig() {
+    public void testInitializeAcceptsSameConfigAndRejectsDifferentConfig() {
         // the same config is forwarded to the SDK, which returns false (already initialized); the
         // service layer treats this as success and stays initialized
         ApproovService.initialize(context, validInitialConfig);
         assertTrue(ApproovService.isInitialized());
         assertTrue(ApproovService.isApproovEnabled());
 
-        // a different config is forwarded to the SDK, which throws IllegalStateException; as in 3.5.3
-        // the service layer logs the error, does not throw, and keeps the original config
-        String differentConfig = "#cb-other#mAxOF0ekJUOC36J5XWmVmVipOcUoEdMjhPSp2FVtyTo=";
-        ApproovService.initialize(context, differentConfig);
+        // a different config is forwarded to the SDK, which throws IllegalStateException; the exception
+        // reaches the caller and the service layer keeps the original config
+        String differentConfig = "#other-account#mAxOF0ekJUOC36J5XWmVmVipOcUoEdMjhPSp2FVtyTo=";
+        assertThrows(IllegalStateException.class, () -> ApproovService.initialize(context, differentConfig));
         assertTrue(ApproovService.isInitialized());
         assertTrue(ApproovService.isApproovEnabled());
     }
@@ -148,49 +135,6 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void testPrecheckTreatsUnknownKeyAsSuccess() throws Exception {
         ApproovService.precheck();
-    }
-
-    @Test
-    public void testGrpcStubReceivesApproovNetworkFailure() {
-        initializeWithProtectedHost();
-        ApproovService.setProceedOnNetworkFail(true);
-        AttesterProxyController.setNextAttestationDirectiveJson(
-            "{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_NETWORK\"}}");
-
-        MethodDescriptor.Marshaller<byte[]> marshaller = new MethodDescriptor.Marshaller<byte[]>() {
-            @Override
-            public InputStream stream(byte[] value) {
-                return new ByteArrayInputStream(value);
-            }
-
-            @Override
-            public byte[] parse(InputStream stream) {
-                throw new AssertionError("A locally rejected RPC cannot receive a response");
-            }
-        };
-        MethodDescriptor<byte[], byte[]> method = MethodDescriptor.<byte[], byte[]>newBuilder()
-            .setType(MethodDescriptor.MethodType.UNARY)
-            .setFullMethodName("pkg.Service/Method")
-            .setRequestMarshaller(marshaller)
-            .setResponseMarshaller(marshaller)
-            .build();
-        ManagedChannel channel = ApproovChannelBuilder.forAddress("localhost", 1)
-            .overrideAuthority(targetHost)
-            .build();
-        try {
-            Channel intercepted = ClientInterceptors.intercept(channel, new ApproovClientInterceptor(channel));
-            ClientCall<byte[], byte[]> call = intercepted.newCall(method, CallOptions.DEFAULT);
-            ExecutionException failure = assertThrows(ExecutionException.class,
-                () -> ClientCalls.futureUnaryCall(call, new byte[0]).get(2, TimeUnit.SECONDS));
-
-            assertTrue(failure.getCause() instanceof StatusRuntimeException);
-            Status status = ((StatusRuntimeException) failure.getCause()).getStatus();
-            assertEquals(Status.Code.UNAVAILABLE, status.getCode());
-            assertTrue(status.getCause() instanceof ApproovNetworkException);
-            assertTrue(status.getDescription().endsWith("NO_NETWORK"));
-        } finally {
-            channel.shutdownNow();
-        }
     }
 
     @Test
@@ -534,15 +478,15 @@ public class ApproovServiceMiniSdkTest {
         ApproovDefaultMessageSigning.SignatureParametersFactory factory =
             new ApproovDefaultMessageSigning.SignatureParametersFactory() {
                 @Override
-                protected io.approov.util.sig.SignatureParameters buildSignatureParameters(
+                protected io.approov.util.grpc.sig.SignatureParameters buildSignatureParameters(
                         ApproovDefaultMessageSigning.ApproovGRPCComponentProvider provider,
                         ApproovRequestMutations changes) {
-                    io.approov.util.sig.SignatureParameters params = super.buildSignatureParameters(provider, changes);
+                    io.approov.util.grpc.sig.SignatureParameters params = super.buildSignatureParameters(provider, changes);
                     params.setAlg("unsupported-alg");
                     return params;
                 }
             }
-            .setBaseParameters(new io.approov.util.sig.SignatureParameters())
+            .setBaseParameters(new io.approov.util.grpc.sig.SignatureParameters())
             .setAddApproovTokenHeader(true);
         ApproovService.setServiceMutator(new ApproovDefaultMessageSigning().setDefaultFactory(factory));
 
@@ -555,13 +499,4 @@ public class ApproovServiceMiniSdkTest {
         }
     }
 
-    @Test
-    public void testDecodeASN1DERES256SignatureProducesRawForm() {
-        // a minimal valid ASN.1 DER ES256 signature: SEQ { INTEGER 0x01, INTEGER 0x02 }
-        byte[] der = new byte[] { 0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x02 };
-        byte[] raw = ApproovDefaultMessageSigning.decodeASN1DERES256Signature(der);
-        assertEquals(64, raw.length);
-        assertEquals(0x01, raw[31]);
-        assertEquals(0x02, raw[63]);
-    }
 }

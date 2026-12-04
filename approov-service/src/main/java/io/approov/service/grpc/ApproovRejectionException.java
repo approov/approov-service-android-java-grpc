@@ -17,23 +17,25 @@
 
 package io.approov.service.grpc;
 
-// ApproovRejectionException provides additional information if the app has been rejected by Approov
-public class ApproovRejectionException extends ApproovException {
-    /** provides a code of the app state for support purposes */
-    private String arc;
+import com.criticalblue.approovsdk.Approov;
 
-    /** provides a comma separated list of rejection reasons (if the feature is enabled in Approov) */
-    private String rejectionReasons;
+// ApproovRejectionException provides additional information if the app has been rejected by Approov
+public class ApproovRejectionException extends ApproovFetchStatusException {
+    // provides a code of the app state for support purposes
+    private final String arc;
+
+    // provides a comma separated list of rejection reasons (if the feature is enabled in Approov)
+    private final String rejectionReasons;
 
     /**
      * Constructs an exception if the app is rejected by Approov.
      *
      * @param message is the basic information about the exception cause
      * @param arc is the code that can be used for support purposes
-     * @param rejectionReasons may provide a comma separated list of rejection reasons
+     * @param rejectionReasons may provide a comma separated list of rejection reasons, or null
      */
     public ApproovRejectionException(String message, String arc, String rejectionReasons) {
-        super(message);
+        super(Approov.TokenFetchStatus.REJECTED, message);
         this.arc = arc;
         this.rejectionReasons = rejectionReasons;
     }

@@ -32,12 +32,21 @@ public class ApproovException extends IOException {
     }
 
     /**
-     * Constructs an exception due to an Approov error with a cause.
+     * Constructs an exception due to an Approov error with an underlying cause.
      *
      * @param message is the basic information about the exception cause
-     * @param cause is the cause of the exception
+     * @param cause is the underlying cause of the exception
      */
     public ApproovException(String message, Throwable cause) {
         super(message, cause);
+    }
+
+    /**
+     * Constructs an exception wrapping an underlying cause, using its class name and message.
+     *
+     * @param cause is the underlying cause of the exception
+     */
+    public ApproovException(Throwable cause) {
+        super("Wrapped " + cause.getClass().getName() + ": " + cause.getMessage(), cause);
     }
 }
